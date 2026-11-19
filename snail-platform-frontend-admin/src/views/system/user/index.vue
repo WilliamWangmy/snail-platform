@@ -1,8 +1,8 @@
 <script setup lang="ts">
 /** 组件名与路由 meta.viewName 对应,多页签 KeepAlive include 依此缓存。 */
 defineOptions({ name: 'SystemUser' });
-import { computed, onMounted, reactive, ref } from 'vue';
-import { ElMessage, ElMessageBox, type FormInstance, type FormRules, type UploadRawFile, type UploadUserFile } from 'element-plus';
+import { computed, onMounted, reactive, ref, watch } from 'vue';
+import { ElMessage, ElMessageBox, ElTree, type FormInstance, type FormRules, type UploadRawFile, type UploadUserFile } from 'element-plus';
 import dayjs from 'dayjs';
 import AppIcon from '@/components/AppIcon.vue';
 import { fetchOrgTree, type OrgNode } from '@/api/org';
@@ -15,7 +15,6 @@ import {
   deleteUser,
   downloadImportTemplate,
   fetchUserIdentities,
-  forceLogoutUser,
   getUser,
   importUsers,
   pageUsers,
@@ -41,11 +40,54 @@ const query = reactive<UserQuery>({
   status: null,
 });
 
-/** 查询条件较多,默认只露前两项,其余折叠,点"展开"才显示 */
-const filterExpanded = ref(false);
-
 const { rows, total, loading, pageNum, pageSize, refresh, search } = usePageList<UserVO>((page) =>
   pageUsers({ ...query, ...page }),
+);
+
+/* ------------------------------ 左树 / 工具条 ------------------------------ */
+
+const treeRef = ref<InstanceType<typeof ElTree>>();
+const treeKeyword = ref('');
+
+/** 组织整棵已在内存,过滤走 ElTree 本地方法,不打后端 */
+function filterOrgNode(value: string, data: OrgNode): boolean {
+  return !value || data.name.includes(value);
+}
+
+watch(treeKeyword, (value) => treeRef.value?.filter(value));
+
+/** orgId 是后端精确本级匹配:点父级只看直属挂靠用户,不含下级目录 */
+function selectOrg(orgId: number | null): void {
+  query.orgId = orgId;
+  if (orgId === null) treeRef.value?.setCurrentKey(undefined);
+  void search();
+}
+
+/** ElSegmented 的 v-model 不认 null,「全部」用 -1 占位再映射回 query.status */
+const statusOptions = [
+  { label: '全部', value: -1 },
+  { label: '正常', value: 0 },
+  { label: '停用', value: 1 },
+];
+
+const segStatus = computed<number>({
+  get: () => query.status ?? -1,
+  set: (value) => {
+    query.status = value === -1 ? null : value;
+    void search();
+  },
+});
+
+/** 头像底色按登录名散列取 6 档渐变,同一用户刷新不变色 */
+function avatarTone(username: string): string {
+  let hash = 0;
+  for (const ch of username) hash = (hash * 31 + ch.charCodeAt(0)) >>> 0;
+  return `av-${hash % 6}`;
+}
+
+/** 脚注回显当前目录;全路径标签用 loadOrgs 建好的映射 */
+const orgFootLabel = computed(() =>
+  query.orgId === null ? '全部组织' : orgLabels.value.get(query.orgId) ?? '所选组织',
 );
 
 const orgTree = ref<OrgNode[]>([]);
@@ -77,14 +119,6 @@ async function loadRoles(): Promise<void> {
 onMounted(async () => {
   await Promise.all([refresh(), loadOrgs(), loadRoles()]);
 });
-
-function reset(): void {
-  query.username = '';
-  query.nickname = '';
-  query.orgId = null;
-  query.status = null;
-  void search();
-}
 
 /* -------------------------------- 新增 / 修改 ------------------------------- */
 
@@ -266,12 +300,21 @@ async function submitForm(): Promise<void> {
 
 /* --------------------------------- 启停 ----------------------------------- */
 
-/** 就地翻牌不重取列表:后端同状态会提前返回,重复点不会多踢一次令牌版本。停自己由后端拒,按钮不隐藏。 */
+/** 状态列开关请求中的用户 ID:开关回弹等接口确认,期间禁再点防连翻 */
+const statusBusy = ref<number | null>(null);
+
+/** 就地翻牌不重取列表:后端同状态会提前返回,重复点不会多踢一次令牌版本。停自己由后端拒,开关不隐藏。 */
 async function toggleStatus(row: UserVO): Promise<void> {
-  const next = row.status === 0 ? 1 : 0;
-  await changeUserStatus(row.userId, next);
-  row.status = next;
-  ElMessage.success(next === 0 ? '已启用' : '已停用');
+  if (statusBusy.value !== null) return;
+  statusBusy.value = row.userId;
+  try {
+    const next = row.status === 0 ? 1 : 0;
+    await changeUserStatus(row.userId, next);
+    row.status = next;
+    ElMessage.success(next === 0 ? '已启用' : '已停用');
+  } finally {
+    statusBusy.value = null;
+  }
 }
 
 /* -------------------------------- 重置密码 -------------------------------- */
@@ -417,18 +460,15 @@ async function remove(row: UserVO): Promise<void> {
 /** 行操作:权限不足的不占位,超过三个由 RowActions 折叠。 */
 function actionsOf(row: UserVO): RowAction[] {
   return [
-    { key: 'edit', label: '修改', show: auth.has('system:user:update'), handler: () => openEdit(row) },
-    { key: 'reset', label: '重置密码', show: auth.has('system:user:reset-password'), handler: () => openResetPassword(row) },
     { key: 'roles', label: '分配角色', show: auth.has('system:user:assign-role'), handler: () => { void openAssignRoles(row); } },
-    { key: 'identities', label: '第三方绑定', show: auth.has('system:user:list'), handler: () => { void openIdentities(row); } },
-    { key: 'toggle', label: row.status === 0 ? '停用' : '启用', show: auth.has('system:user:update'), handler: () => { void toggleStatus(row); } },
+    { key: 'reset', label: '重置密码', show: auth.has('system:user:reset-password'), handler: () => openResetPassword(row) },
+    { key: 'edit', label: '修改', show: auth.has('system:user:update'), handler: () => openEdit(row) },
+    { key: 'identities', label: '第三方账号', show: auth.has('system:user:list'), handler: () => { void openIdentities(row); } },
     { key: 'delete', label: '删除', tone: 'danger', show: auth.has('system:user:delete'), handler: () => { void remove(row); } },
-    // 踢自己后端(控制器与服务层两处)都拒,这里先不占位,免得点出一次报错
-    { key: 'kick', label: '强制下线', tone: 'danger', show: auth.has('system:user:kick') && row.userId !== auth.user?.userId, handler: () => { void kickUser(row); } },
   ];
 }
 
-/* -------------------------------- 第三方绑定(只读) -------------------------------- */
+/* -------------------------------- 第三方账号(只读) -------------------------------- */
 
 const identityVisible = ref(false);
 const identityTarget = ref<UserVO | null>(null);
@@ -455,24 +495,22 @@ async function openIdentities(row: UserVO): Promise<void> {
 function formatTime(value: string | null): string {
   return value ? dayjs(value).format('YYYY-MM-DD HH:mm:ss') : '—';
 }
-
-/** 强制下线:令牌版本自增,该用户全部设备下一次请求即 401。 */
-async function kickUser(row: UserVO): Promise<void> {
-  await ElMessageBox.confirm(`将强制下线 ${row.username} 的全部会话,确定执行?`, '强制下线', { type: 'warning' });
-  await forceLogoutUser(row.userId);
-  ElMessage.success('已强制下线');
-  await refresh();
-}
 </script>
 
 <template>
   <div class="page">
     <div class="page-head">
-      <div>
-        <div class="eyebrow">
-          USER DIRECTORY
+      <div class="user-title">
+        <span class="title-tile">
+          <AppIcon
+            name="users"
+            :size="19"
+          />
+        </span>
+        <div>
+          <h1>用户管理</h1>
+          <p>账号档案、组织归属与启停状态维护</p>
         </div>
-        <h1>用户管理</h1>
       </div>
       <div class="head-actions">
         <ElButton
@@ -499,23 +537,65 @@ async function kickUser(row: UserVO): Promise<void> {
       </div>
     </div>
 
-    <ElCard
-      shadow="never"
-      class="filter-card"
-    >
-      <ElForm
-        inline
-        class="filter-form"
-        :model="query"
-        @submit.prevent="search"
+    <div class="dir">
+      <ElCard
+        v-if="orgTree.length"
+        shadow="never"
+        class="tree-card"
       >
-        <ElFormItem label="登录名">
+        <div class="tree-head">
+          <AppIcon
+            name="grid"
+            :size="14"
+          />
+          <h3>组织架构</h3>
+        </div>
+        <ElInput
+          v-model="treeKeyword"
+          placeholder="搜索组织"
+          clearable
+        >
+          <template #prefix>
+            <AppIcon
+              name="search"
+              :size="14"
+            />
+          </template>
+        </ElInput>
+        <div
+          class="tnode-all"
+          :class="{ on: query.orgId === null }"
+          @click="selectOrg(null)"
+        >
+          全部组织
+        </div>
+        <div class="tree-scroll">
+          <ElTree
+            ref="treeRef"
+            :data="orgTree"
+            node-key="orgId"
+            :props="{ label: 'name', children: 'children' }"
+            :filter-node-method="filterOrgNode"
+            :expand-on-click-node="false"
+            default-expand-all
+            highlight-current
+            @node-click="(data: OrgNode) => selectOrg(data.orgId)"
+          />
+        </div>
+      </ElCard>
+
+      <ElCard
+        shadow="never"
+        class="table-card list-card"
+      >
+        <div class="list-toolbar">
           <ElInput
             v-model="query.username"
+            class="tb-input"
+            placeholder="登录名"
             clearable
-            placeholder="模糊匹配"
-            style="width: 220px"
             @keyup.enter="search"
+            @clear="search"
           >
             <template #prefix>
               <AppIcon
@@ -524,167 +604,171 @@ async function kickUser(row: UserVO): Promise<void> {
               />
             </template>
           </ElInput>
-        </ElFormItem>
-        <ElFormItem label="显示名">
           <ElInput
             v-model="query.nickname"
+            class="tb-input"
+            placeholder="显示名"
             clearable
-            placeholder="模糊匹配"
-            style="width: 180px"
             @keyup.enter="search"
+            @clear="search"
           />
-        </ElFormItem>
-        <ElFormItem
-          v-if="orgTree.length"
-          v-show="filterExpanded"
-          label="所属组织"
-        >
-          <ElTreeSelect
-            v-model="query.orgId"
-            :data="orgTree"
-            node-key="orgId"
-            :props="{ label: 'name', children: 'children' }"
-            check-strictly
-            clearable
-            placeholder="精确到本级"
-            style="width: 200px"
+          <span class="tb-divider" />
+          <ElSegmented
+            v-model="segStatus"
+            :options="statusOptions"
           />
-        </ElFormItem>
-        <ElFormItem
-          v-show="filterExpanded"
-          label="状态"
-        >
-          <ElSelect
-            v-model="query.status"
-            clearable
-            placeholder="不限"
-            style="width: 120px"
+          <span class="spacer" />
+          <button
+            class="icon-btn"
+            type="button"
+            title="刷新列表"
+            @click="refresh"
           >
-            <ElOption
-              label="正常"
-              :value="0"
-            />
-            <ElOption
-              label="停用"
-              :value="1"
-            />
-          </ElSelect>
-        </ElFormItem>
-        <ElFormItem>
-          <ElButton @click="reset">
-            重置
-          </ElButton>
-          <ElButton
-            type="primary"
-            @click="search"
-          >
-            查询
-          </ElButton>
-          <ElButton
-            link
-            type="primary"
-            @click="filterExpanded = !filterExpanded"
-          >
-            {{ filterExpanded ? '收起' : '展开' }}
             <AppIcon
-              :name="filterExpanded ? 'arrow-up' : 'arrow-down'"
-              :size="12"
+              name="refresh"
+              :size="16"
             />
-          </ElButton>
-        </ElFormItem>
-      </ElForm>
-    </ElCard>
-
-    <ElCard
-      shadow="never"
-      class="table-card"
-    >
-      <template #header>
-        <div class="table-card-head">
-          <h3>用户列表 <span>共 {{ total }} 人</span></h3>
+          </button>
         </div>
-      </template>
 
-      <ElTable
-        v-loading="loading"
-        :data="rows"
-        row-key="userId"
-      >
-        <ElTableColumn
-          prop="username"
-          label="登录名"
-          min-width="130"
-        />
-        <ElTableColumn
-          prop="nickname"
-          label="显示名"
-          min-width="120"
-        />
-        <ElTableColumn
-          label="所属组织"
-          min-width="180"
-          show-overflow-tooltip
+        <ElTable
+          v-loading="loading"
+          :data="rows"
+          row-key="userId"
         >
-          <template #default="{ row }">
-            {{ orgLabels.get(row.orgId ?? -1) ?? '—' }}
+          <ElTableColumn
+            label="用户"
+            min-width="170"
+          >
+            <template #default="{ row }">
+              <div class="ucell">
+                <span
+                  class="uavatar"
+                  :class="avatarTone(row.username)"
+                >{{ row.nickname?.charAt(0) || row.username.charAt(0) }}</span>
+                <div class="uname">
+                  {{ row.nickname }}
+                </div>
+              </div>
+            </template>
+          </ElTableColumn>
+          <ElTableColumn
+            label="登录名"
+            min-width="130"
+          >
+            <template #default="{ row }">
+              <span class="cell-mono">{{ row.username }}</span>
+            </template>
+          </ElTableColumn>
+          <ElTableColumn
+            label="手机号"
+            min-width="140"
+          >
+            <template #default="{ row }">
+              <span
+                v-if="row.phone"
+                class="cell-info"
+              >
+                <AppIcon
+                  name="phone"
+                  :size="13"
+                />
+                <span class="cell-mono">{{ row.phone }}</span>
+              </span>
+              <span
+                v-else
+                class="cell-dim"
+              >—</span>
+            </template>
+          </ElTableColumn>
+          <ElTableColumn
+            label="邮箱"
+            min-width="190"
+            show-overflow-tooltip
+          >
+            <template #default="{ row }">
+              <span
+                v-if="row.email"
+                class="cell-info"
+              >
+                <AppIcon
+                  name="mail"
+                  :size="13"
+                />
+                <span class="cell-mail">{{ row.email }}</span>
+              </span>
+              <span
+                v-else
+                class="cell-dim"
+              >—</span>
+            </template>
+          </ElTableColumn>
+          <ElTableColumn
+            label="状态"
+            width="96"
+            align="center"
+          >
+            <template #default="{ row }">
+              <ElSwitch
+                v-if="auth.has('system:user:update')"
+                :model-value="row.status === 0"
+                :loading="statusBusy === row.userId"
+                inline-prompt
+                active-text="正常"
+                inactive-text="停用"
+                @change="toggleStatus(row)"
+              />
+              <span
+                v-else
+                class="status-pill"
+                :class="row.status === 0 ? 'success' : 'info'"
+              >
+                {{ row.status === 0 ? '正常' : '停用' }}
+              </span>
+            </template>
+          </ElTableColumn>
+          <ElTableColumn
+            label="创建时间"
+            width="164"
+          >
+            <template #default="{ row }">
+              <span class="cell-mono cell-dim">{{ formatTime(row.createTime) }}</span>
+            </template>
+          </ElTableColumn>
+          <ElTableColumn
+            label="操作"
+            width="188"
+            align="center"
+            fixed="right"
+          >
+            <template #default="{ row }">
+              <RowActions :actions="actionsOf(row as UserVO)" />
+            </template>
+          </ElTableColumn>
+          <template #empty>
+            <ElEmpty
+              description="没有匹配的用户"
+              :image-size="72"
+            />
           </template>
-        </ElTableColumn>
-        <ElTableColumn
-          prop="phone"
-          label="手机号"
-          min-width="120"
-        >
-          <template #default="{ row }">
-            {{ row.phone ?? '—' }}
-          </template>
-        </ElTableColumn>
-        <ElTableColumn
-          prop="email"
-          label="邮箱"
-          min-width="144"
-        >
-          <template #default="{ row }">
-            {{ row.email ?? '—' }}
-          </template>
-        </ElTableColumn>
-        <ElTableColumn
-          label="状态"
-          width="96"
-          align="center"
-        >
-          <template #default="{ row }">
-            <span
-              class="status-pill"
-              :class="row.status === 0 ? 'success' : 'info'"
-            >
-              {{ row.status === 0 ? '正常' : '停用' }}
-            </span>
-          </template>
-        </ElTableColumn>
-        <ElTableColumn
-          label="操作"
-          width="168"
-          align="center"
-          fixed="right"
-        >
-          <template #default="{ row }">
-            <RowActions :actions="actionsOf(row as UserVO)" />
-          </template>
-        </ElTableColumn>
-      </ElTable>
+        </ElTable>
 
-      <div class="table-footer">
-        <span>共 {{ total }} 条</span>
-        <ElPagination
-          v-model:current-page="pageNum"
-          v-model:page-size="pageSize"
-          :total="total"
-          :page-sizes="[10, 20, 50, 100]"
-          layout="sizes, prev, pager, next"
-          @change="refresh"
-        />
-      </div>
-    </ElCard>
+        <div class="table-footer">
+          <span class="dir-hint">
+            当前目录:{{ orgFootLabel }}
+            <template v-if="query.orgId !== null">(仅本级)</template>
+          </span>
+          <ElPagination
+            v-model:current-page="pageNum"
+            v-model:page-size="pageSize"
+            :total="total"
+            :page-sizes="[10, 20, 50, 100]"
+            layout="total, sizes, prev, pager, next, jumper"
+            @change="refresh"
+          />
+        </div>
+      </ElCard>
+    </div>
 
     <ElDialog
       v-model="formVisible"
@@ -1130,7 +1214,7 @@ async function kickUser(row: UserVO): Promise<void> {
 
     <ElDialog
       v-model="identityVisible"
-      :title="`第三方绑定 · ${identityTarget?.nickname ?? ''}`"
+      :title="`第三方账号 · ${identityTarget?.nickname ?? ''}`"
       width="520px"
     >
       <ElAlert
@@ -1176,6 +1260,270 @@ async function kickUser(row: UserVO): Promise<void> {
 <style scoped>
 .full {
   width: 100%;
+}
+
+/* ------------------------------ 页头标题块 ------------------------------ */
+
+.page-head {
+  align-items: center;
+  margin-bottom: 16px;
+}
+
+.user-title {
+  display: flex;
+  align-items: center;
+  gap: 13px;
+  min-width: 0;
+}
+
+.title-tile {
+  display: grid;
+  place-items: center;
+  flex: none;
+  width: 42px;
+  height: 42px;
+  border-radius: 13px;
+  color: #fff;
+  background: linear-gradient(135deg, #17b697, #0c8a70);
+  box-shadow:
+    inset 0 0 0 1px rgba(255, 255, 255, 0.2),
+    0 6px 16px rgba(var(--app-primary-rgb), 0.3);
+}
+
+.user-title h1 {
+  margin: 0;
+  font-size: 19px;
+  letter-spacing: -0.02em;
+}
+
+.user-title p {
+  margin: 3px 0 0;
+  color: var(--app-muted);
+  font-size: 12px;
+}
+
+/* -------------------------------- 左树右表 -------------------------------- */
+
+.dir {
+  display: flex;
+  flex: 1;
+  gap: 16px;
+  min-height: 0;
+  align-items: stretch;
+}
+
+.tree-card {
+  display: flex;
+  flex: none;
+  flex-direction: column;
+  width: 252px;
+}
+
+.tree-card :deep(.el-card__body) {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  gap: 10px;
+  min-height: 0;
+  padding: 15px 12px 12px;
+}
+
+.tree-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 0 4px;
+}
+
+.tree-head h3 {
+  margin: 0;
+  color: var(--app-ink);
+  font-size: 13.5px;
+}
+
+.tree-head .app-icon {
+  color: var(--app-primary);
+}
+
+.tree-scroll {
+  flex: 1;
+  overflow: auto;
+  min-height: 0;
+}
+
+.tnode-all {
+  display: flex;
+  align-items: center;
+  height: 32px;
+  padding: 0 10px;
+  border-radius: 9px;
+  color: var(--app-ink);
+  font-size: 13px;
+  cursor: pointer;
+  user-select: none;
+}
+
+.tnode-all:hover {
+  background: var(--app-soft);
+}
+
+.tnode-all.on {
+  background: rgba(var(--app-primary-rgb), 0.1);
+  color: var(--app-primary);
+  font-weight: 600;
+}
+
+.tree-card :deep(.el-tree) {
+  --el-tree-node-hover-bg-color: var(--app-soft);
+  background: transparent;
+  font-size: 13px;
+}
+
+.tree-card :deep(.el-tree-node__content) {
+  height: 32px;
+  border-radius: 8px;
+}
+
+.tree-card :deep(.el-tree-node.is-current > .el-tree-node__content),
+.tree-card :deep(.el-tree-node:focus > .el-tree-node__content) {
+  background: rgba(var(--app-primary-rgb), 0.1);
+  color: var(--app-primary);
+  font-weight: 600;
+}
+
+/* 全局 .page > .table-card 命不中嵌套层,这里自带弹性铺满 + 卡内滚动 */
+.list-card {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  min-width: 0;
+}
+
+.list-toolbar {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 10px;
+  padding: 13px 18px;
+  border-bottom: 1px solid var(--app-line);
+}
+
+.tb-input {
+  width: 178px;
+}
+
+.tb-divider {
+  width: 1px;
+  height: 18px;
+  background: var(--app-line);
+}
+
+.spacer {
+  flex: 1;
+}
+
+.list-toolbar :deep(.el-segmented) {
+  --el-segmented-bg-color: var(--app-soft-2);
+  --el-segmented-color: var(--app-muted);
+  --el-segmented-item-selected-bg-color: var(--app-card);
+  --el-segmented-item-selected-color: var(--app-primary);
+  font-size: 12.5px;
+}
+
+.list-toolbar :deep(.el-segmented__item-selected) {
+  border-radius: 7px;
+  box-shadow: 0 1px 4px rgba(16, 61, 57, 0.14);
+}
+
+/* -------------------------------- 单元格 -------------------------------- */
+
+.ucell {
+  display: flex;
+  align-items: center;
+  gap: 11px;
+  min-width: 0;
+}
+
+.uavatar {
+  display: grid;
+  place-items: center;
+  flex: none;
+  width: 34px;
+  height: 34px;
+  border-radius: 11px;
+  color: #fff;
+  font-size: 13.5px;
+  font-weight: 650;
+  box-shadow:
+    inset 0 0 0 1px rgba(255, 255, 255, 0.25),
+    0 3px 8px rgba(16, 61, 57, 0.14);
+}
+
+.av-0 {
+  background: linear-gradient(135deg, #17b697, #0c8a70);
+}
+
+.av-1 {
+  background: linear-gradient(135deg, #ecb766, #d9963b);
+}
+
+.av-2 {
+  background: linear-gradient(135deg, #6b9cc6, #4b7fa9);
+}
+
+.av-3 {
+  background: linear-gradient(135deg, #e78a80, #d2635b);
+}
+
+.av-4 {
+  background: linear-gradient(135deg, #96b1cc, #7c9ab8);
+}
+
+.av-5 {
+  background: linear-gradient(135deg, #5fbd8d, #3f9c6e);
+}
+
+.uname {
+  color: var(--app-ink);
+  font-size: 13px;
+  font-weight: 650;
+  line-height: 1.2;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.cell-info {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+
+.cell-info .app-icon {
+  flex: none;
+  color: var(--app-muted);
+}
+
+.cell-mail {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 12.5px;
+}
+
+.cell-mono {
+  font-family: var(--app-font-mono);
+  font-size: 12.5px;
+}
+
+.cell-dim {
+  color: var(--app-muted);
+  opacity: 0.75;
+}
+
+.dir-hint {
+  font-size: 11.5px;
 }
 
 .import-fail-table {
