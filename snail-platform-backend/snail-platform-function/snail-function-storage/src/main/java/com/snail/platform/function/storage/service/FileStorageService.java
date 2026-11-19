@@ -315,24 +315,38 @@ public class FileStorageService {
 
     /** 本租户文件分页,租户拦截器圈定 */
     public PageResult<FileVO> page(FileQuery query) {
-        return doPage(query);
+        return doPage(query, null);
     }
 
-    /** 平台面跨租户检索:走登记的第三类豁免路径(TenantContextHolder.withoutTenant 窄窗口) */
+    /** 平台面跨租户检索:走登记的第三类豁免路径(TenantContextHolder.withoutTenant 窄窗口);口径收死为只查平台文件 */
     public PageResult<FileVO> platformPage(FileQuery query) {
-        return TenantContextHolder.withoutTenant(() -> doPage(query));
+        return TenantContextHolder.withoutTenant(() -> doPage(query, DEFAULT_FILE_TYPE));
+    }
+
+    /**
+     * 平台面取原始字节:跨租户窄窗口,且只认 fileType=platform 的行——
+     * 平台文件页不得预览/下载他租户的头像等业务私有文件,读侧豁免不越这条线。
+     */
+    public StorageDownload platformDownload(Long fileId) {
+        return TenantContextHolder.withoutTenant(() -> {
+            SysFile file = requireFile(fileId);
+            if (!DEFAULT_FILE_TYPE.equals(file.getFileType())) {
+                throw BizException.forbidden("平台面仅可读取平台文件");
+            }
+            return new StorageDownload(file, requirePortOf(file).get(file.getStorageKey()));
+        });
     }
 
     /** 下载载荷:元数据 + 内容流;content 由调用方负责关闭 */
     public record StorageDownload(SysFile file, InputStream content) {
     }
 
-    /** 两个分页面共用同一谓词,差别只在调用方套不套 withoutTenant 窗口 */
-    private PageResult<FileVO> doPage(FileQuery query) {
+    /** 两个分页面共用同一谓词,差别只在调用方套不套 withoutTenant 窗口;forcedFileType 非空时忽略查询里的 fileType */
+    private PageResult<FileVO> doPage(FileQuery query, String forcedFileType) {
         Page<SysFile> page = PageAssembler.from(query);
         String fileName = trimToNull(query.fileName());
         String bizType = trimToNull(query.bizType());
-        String fileType = trimToNull(query.fileType());
+        String fileType = forcedFileType != null ? forcedFileType : trimToNull(query.fileType());
         IPage<SysFile> result = fileMapper.selectPage(page, Wrappers.<SysFile>lambdaQuery()
                 .like(fileName != null, SysFile::getFileName, fileName)
                 .eq(bizType != null, SysFile::getBizType, bizType)

@@ -1,45 +1,89 @@
 <script setup lang="ts">
 /** 组件名与路由 meta.viewName 对应,多页签 KeepAlive include 依此缓存。 */
 defineOptions({ name: 'PlatformFile' });
-import { computed, onMounted, reactive, ref } from 'vue';
+import { onMounted, reactive, ref } from 'vue';
+import { ElMessage } from 'element-plus';
 import AppIcon from '@/components/AppIcon.vue';
-import { pagePlatformFiles, type FileQuery, type FileVO } from '@/api/file';
-import { fetchDictItems, type DictItem } from '@/api/dict';
+import FilePreviewDialog from '@/components/FilePreviewDialog.vue';
+import RowActions, { type RowAction } from '@/components/RowActions.vue';
+import {
+  downloadPlatformFile,
+  fetchPlatformFileBlob,
+  pagePlatformFiles,
+  type FileQuery,
+  type FileVO,
+} from '@/api/file';
 import { usePageList } from '@/composables/usePageList';
 import { dateTime, fileSize } from '@/utils/format';
 
-const query = reactive<FileQuery>({ fileName: '', bizType: '', fileType: '' });
+/** 后端 platformPage 已把口径收死为 fileType=platform,前端不再传也不需要类型筛选。 */
+const query = reactive<FileQuery>({ fileName: '', bizType: '' });
 
 const { rows, total, loading, pageNum, pageSize, refresh, search } = usePageList<FileVO>(
   (page) => pagePlatformFiles({ ...query, ...page }),
   20,
 );
 
-/** 文件类型由内置字典 sys_file_type 维护:筛选下拉与列表列都按字典标签展示 */
-const fileTypeItems = ref<DictItem[]>([]);
-
-const fileTypeLabel = computed<Record<string, string>>(() => {
-  const map: Record<string, string> = {};
-  for (const item of fileTypeItems.value) map[item.value] = item.label;
-  return map;
-});
-
-function fileTypeText(value: string): string {
-  return fileTypeLabel.value[value] ?? value;
-}
-
 onMounted(() => {
   void refresh();
-  void fetchDictItems('sys_file_type').then((items) => {
-    fileTypeItems.value = items;
-  });
 });
 
 function reset(): void {
   query.fileName = '';
   query.bizType = '';
-  query.fileType = '';
   void search();
+}
+
+/* --------------------------------- 预览 ----------------------------------- */
+
+const previewVisible = ref(false);
+const previewLoading = ref(false);
+const previewName = ref('');
+const previewFile = ref<File | null>(null);
+
+/** 先开窗再取字节:大文件取回期间弹窗内有 loading,不是点了没反应。 */
+async function handlePreview(row: FileVO): Promise<void> {
+  previewName.value = row.fileName;
+  previewFile.value = null;
+  previewLoading.value = true;
+  previewVisible.value = true;
+  try {
+    const blob = await fetchPlatformFileBlob(row.fileId);
+    previewFile.value = new File([blob], row.fileName, { type: blob.type });
+  } catch {
+    // 拒绝理由 http 层已提示,这里只收窗
+    previewVisible.value = false;
+  } finally {
+    previewLoading.value = false;
+  }
+}
+
+function closePreview(): void {
+  previewVisible.value = false;
+  previewFile.value = null;
+}
+
+/* --------------------------------- 下载 ----------------------------------- */
+
+async function handleDownload(row: FileVO): Promise<void> {
+  await downloadPlatformFile(row);
+  ElMessage.success('已开始下载');
+}
+
+/** 页面可见性已由 platform:file:list 收口,行内动作同码,不再单独判权限。 */
+function rowActions(row: FileVO): RowAction[] {
+  return [
+    {
+      key: 'preview',
+      label: '预览',
+      handler: () => void handlePreview(row),
+    },
+    {
+      key: 'download',
+      label: '下载',
+      handler: () => void handleDownload(row),
+    },
+  ];
 }
 </script>
 
@@ -89,21 +133,6 @@ function reset(): void {
             @keyup.enter="search"
           />
         </ElFormItem>
-        <ElFormItem label="文件类型">
-          <ElSelect
-            v-model="query.fileType"
-            clearable
-            placeholder="全部类型"
-            style="width: 160px"
-          >
-            <ElOption
-              v-for="item in fileTypeItems"
-              :key="item.value"
-              :label="item.label"
-              :value="item.value"
-            />
-          </ElSelect>
-        </ElFormItem>
         <ElFormItem>
           <ElButton @click="reset">
             重置
@@ -124,7 +153,7 @@ function reset(): void {
     >
       <template #header>
         <div class="table-card-head">
-          <h3>跨租户文件检索 <span>共 {{ total }} 条</span></h3>
+          <h3>平台文件检索 <span>共 {{ total }} 条</span></h3>
         </div>
       </template>
 
@@ -141,26 +170,9 @@ function reset(): void {
         <ElTableColumn
           prop="fileName"
           label="文件名"
-          min-width="240"
+          min-width="260"
           show-overflow-tooltip
         />
-        <ElTableColumn
-          label="类型"
-          width="90"
-          align="center"
-        >
-          <template #default="{ row }">
-            {{ (row as FileVO).ext ?? '—' }}
-          </template>
-        </ElTableColumn>
-        <ElTableColumn
-          label="文件类型"
-          width="110"
-        >
-          <template #default="{ row }">
-            {{ fileTypeText((row as FileVO).fileType) }}
-          </template>
-        </ElTableColumn>
         <ElTableColumn
           label="大小"
           width="110"
@@ -179,19 +191,21 @@ function reset(): void {
           </template>
         </ElTableColumn>
         <ElTableColumn
-          label="上传人"
-          min-width="110"
-        >
-          <template #default="{ row }">
-            {{ (row as FileVO).uploadByName ?? '—' }}
-          </template>
-        </ElTableColumn>
-        <ElTableColumn
           label="上传时间"
           width="180"
         >
           <template #default="{ row }">
             {{ dateTime((row as FileVO).createTime) }}
+          </template>
+        </ElTableColumn>
+        <ElTableColumn
+          label="操作"
+          width="130"
+          align="center"
+          fixed="right"
+        >
+          <template #default="{ row }">
+            <RowActions :actions="rowActions(row as FileVO)" />
           </template>
         </ElTableColumn>
       </ElTable>
@@ -207,5 +221,13 @@ function reset(): void {
         />
       </div>
     </ElCard>
+
+    <FilePreviewDialog
+      :visible="previewVisible"
+      :file-name="previewName"
+      :file="previewFile"
+      :loading="previewLoading"
+      @closed="closePreview"
+    />
   </div>
 </template>

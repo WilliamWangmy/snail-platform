@@ -38,6 +38,15 @@ export function pagePlatformFiles(query: FileQuery): Promise<PageResult<FileVO>>
   return get<PageResult<FileVO>>('/platform/file/page', query);
 }
 
+/** 平台面原始字节:跨租户窄窗口,后端仅放行 fileType=platform 的行;预览与下载共用,权限同列表码 */
+export function fetchPlatformFileBlob(fileId: number): Promise<Blob> {
+  return getBlob(`/platform/file/${fileId}/raw`);
+}
+
+export function downloadPlatformFile(file: FileVO): Promise<void> {
+  return download(`/platform/file/${file.fileId}/raw`, {}, file.fileName);
+}
+
 /**
  * FormData 走唯一 axios 实例:实例未设全局 JSON 头,axios 会按 multipart 自动带 boundary。
  * fileType 取内置字典 sys_file_type 的字典值,不传后端按缺省值(平台文件 platform)归一。

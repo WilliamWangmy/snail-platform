@@ -149,8 +149,8 @@ public class FileController {
         return R.ok(null);
     }
 
-    /** RFC 5987 形态的下载名:filename*=UTF-8'',与前端 http.ts 的双正则解析对齐 */
-    private static String contentDisposition(String fileName) {
+    /** RFC 5987 形态的下载名:filename*=UTF-8'',与前端 http.ts 的双正则解析对齐;平台面 raw 端点同口径,故包内可见 */
+    static String contentDisposition(String fileName) {
         return "attachment; filename*=UTF-8''"
                 + UriUtils.encode(fileName, StandardCharsets.UTF_8);
     }
@@ -161,8 +161,8 @@ public class FileController {
                 + UriUtils.encode(fileName, StandardCharsets.UTF_8);
     }
 
-    /** 响应类型只认服务端扩展名映射:沿用上传声明会让 text/html 的附件被浏览器当页面渲染 */
-    private static String contentTypeOf(String fileName) {
+    /** 响应类型只认服务端扩展名映射:沿用上传声明会让 text/html 的附件被浏览器当页面渲染;平台面 raw 端点同口径 */
+    static String contentTypeOf(String fileName) {
         int dot = fileName.lastIndexOf(EXT_SEPARATOR);
         if (dot < 0) {
             return DEFAULT_CONTENT_TYPE;
