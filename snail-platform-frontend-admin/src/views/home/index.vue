@@ -20,7 +20,6 @@ const {
   operLoading,
   bizLabel,
   go,
-  loadOpers,
 } = useHome();
 </script>
 
@@ -33,19 +32,6 @@ const {
         </div>
         <h1>工作台</h1>
         <p>{{ dateLabel }} · {{ greeting }}，{{ nickname }}</p>
-      </div>
-      <div class="head-actions">
-        <ElButton
-          plain
-          :loading="operLoading"
-          @click="loadOpers"
-        >
-          <AppIcon
-            name="refresh"
-            :size="15"
-          />
-          刷新数据
-        </ElButton>
       </div>
     </div>
 

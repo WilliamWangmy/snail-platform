@@ -561,9 +561,9 @@ body {
   color: var(--app-muted);
 }
 
-/* 顶栏系统切换面板:头部 + 当前系统 + 可切换列表 + SSO 提示,teleport 到 body 排版只能放全局。 */
+/* 顶栏系统切换面板:精简后仅剩系统行列表,宽度收窄贴合内容,避免右侧大片留白,teleport 到 body 排版只能放全局。 */
 .system-switch-popper.el-popper {
-  min-width: 340px;
+  min-width: 220px;
   border: 1px solid var(--app-line);
   border-radius: 16px;
   box-shadow:
