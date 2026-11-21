@@ -1,7 +1,22 @@
+# 虚拟环境
+.venv/
 venv/
-__pycache__/
-*.pyc
+
+# 本机配置与密钥：绝不入库
 .env
-.idea/
-*.egg-info/
+
+# Python 缓存
+__pycache__/
+*.py[cod]
 .pytest_cache/
+.ruff_cache/
+.mypy_cache/
+
+# 构建产物
+dist/
+build/
+*.egg-info/
+
+# IDE
+.idea/
+.vscode/
