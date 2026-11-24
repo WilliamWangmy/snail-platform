@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, onMounted, ref, watch } from 'vue';
-import { ElMessage } from 'element-plus';
+import { ElMessage, ElMessageBox } from 'element-plus';
 
 import { pageUsers } from '@/api/system/user';
 import {
@@ -12,11 +12,13 @@ import {
 import {
   approveTask,
   claimTask,
+  getNextNodes,
   pageDoneTasks,
   pageTodoTasks,
   rejectTask,
   transferTask,
   type WorkflowDoneVO,
+  type WorkflowNextNode,
   type WorkflowTodoVO,
 } from '@/api/workflow/task';
 import AppIcon from '@/components/AppIcon.vue';
@@ -391,6 +393,7 @@ async function openTask(row: WorkflowTodoVO | WorkflowDoneVO, kind: TabKey): Pro
   drawerTab.value = 'review';
   trace.value = null;
   traceFailed.value = false;
+  resetRoute();
   drawerVisible.value = true;
   await loadActiveTrace();
 }
@@ -432,6 +435,11 @@ function isActiveStep(step: WorkflowTraceStep): boolean {
   return !!activeTask.value && step.taskId === activeTask.value.taskId;
 }
 
+/**
+ * 通过/驳回的共同路径:先调只读预测拿下一节点——有条出线算不出来就点名提示;
+ * 一个都没有就拒绝提交并提示联系管理员;多个互斥分支同时满足先弹「提交到」选节点;否则直接提交。
+ * 与后端 handle 的强制口径同源,任务 ID 一律当场传入,不复用上一次弹窗留下的值。
+ */
 async function handleDecision(action: 'approve' | 'reject'): Promise<void> {
   const current = activeTask.value;
   if (!current || activeKind.value !== 'todo' || submitting.value) return;
@@ -442,17 +450,107 @@ async function handleDecision(action: 'approve' | 'reject'): Promise<void> {
   }
   submitting.value = true;
   try {
-    if (action === 'approve') {
-      await approveTask(current.taskId, text);
-    } else {
-      await rejectTask(current.taskId, text);
+    const next = await getNextNodes(current.taskId, action === 'approve');
+    if (next.blockedReason) {
+      ElMessage.error(next.blockedReason);
+      return;
     }
-    ElMessage.success(action === 'approve' ? '任务已通过' : '任务已驳回');
-    drawerVisible.value = false;
-    await loadData();
+    if (!next.nodes.length) {
+      ElMessage.error('无节点可以提交，请联系系统管理员');
+      return;
+    }
+    // 并行支路上的驳回是整单动作:实例随之终止,其余审批人的待办一起作废,不可逆,提交前必须知情
+    if (action === 'reject' && next.parallelBranch) {
+      if (!(await confirmWholeRejection())) return;
+    }
+    if (next.requireSelect) {
+      routeAction.value = action;
+      routeTaskId.value = current.taskId;
+      routeComment.value = text;
+      routeNodes.value = next.nodes;
+      routePicked.value = '';
+      routeVisible.value = true;
+      return;
+    }
+    const notice = action === 'approve' && next.waitingReason
+      ? `任务已通过；${next.waitingReason}`
+      : action === 'reject' && next.parallelBranch
+        ? '已整单驳回：并行支线的其他待办同时作废'
+        : undefined;
+    await submitDecision(current.taskId, action, text, undefined, notice);
   } finally {
     submitting.value = false;
   }
+}
+
+/** 整单驳回的二次确认:点"返回"即什么都不发生,预测是只读的,没有半边状态残留 */
+async function confirmWholeRejection(): Promise<boolean> {
+  try {
+    await ElMessageBox.confirm(
+      '本节点在并行审批支路上，驳回会结束整张单据：其余并行审批人的待办同时作废，且不可恢复。',
+      '整单驳回确认',
+      { type: 'warning', confirmButtonText: '确认整单驳回', cancelButtonText: '返回' }
+    );
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+/* --------------------------- 多分支时的目标节点选定 --------------------------- */
+
+const routeVisible = ref(false);
+const routeSubmitting = ref(false);
+const routeAction = ref<'approve' | 'reject'>('approve');
+const routeTaskId = ref('');
+const routeComment = ref('');
+const routeNodes = ref<WorkflowNextNode[]>([]);
+const routePicked = ref('');
+
+/** 选节点弹窗是一次性的:提交完或换任务时必须清空,否则残留的 taskId 会把下一次提交领到旧任务上 */
+function resetRoute(): void {
+  routeVisible.value = false;
+  routeAction.value = 'approve';
+  routeTaskId.value = '';
+  routeComment.value = '';
+  routeNodes.value = [];
+  routePicked.value = '';
+}
+
+async function submitDecision(
+  taskId: string,
+  action: 'approve' | 'reject',
+  text: string,
+  targetNodeId: string | undefined,
+  notice?: string
+): Promise<void> {
+  if (action === 'approve') {
+    await approveTask(taskId, text, targetNodeId);
+  } else {
+    await rejectTask(taskId, text, targetNodeId);
+  }
+  ElMessage.success(notice ?? (action === 'approve' ? '任务已通过' : '任务已驳回'));
+  resetRoute();
+  drawerVisible.value = false;
+  await loadData();
+}
+
+async function confirmRoute(): Promise<void> {
+  if (routeSubmitting.value) return;
+  if (!routePicked.value) {
+    ElMessage.warning('请选择提交到的目标节点');
+    return;
+  }
+  routeSubmitting.value = true;
+  try {
+    await submitDecision(routeTaskId.value, routeAction.value, routeComment.value, routePicked.value);
+  } finally {
+    routeSubmitting.value = false;
+  }
+}
+
+function nodeTypeLabel(node: WorkflowNextNode): string {
+  return node.nodeType === 'END' ? '办结' : '人工节点';
 }
 
 const claimVisible = ref(false);
@@ -1645,6 +1743,72 @@ async function confirmTransfer(): Promise<void> {
       </div>
     </template>
   </el-dialog>
+
+  <el-dialog
+    v-model="routeVisible"
+    class="flow-dialog"
+    width="540px"
+    align-center
+    :show-close="false"
+  >
+    <template #header>
+      <div class="dialog-head">
+        <div class="dialog-head-copy">
+          <div class="dialog-kicker">
+            SUBMIT TO
+          </div>
+          <h2 class="dialog-title">
+            选择提交到的节点
+          </h2>
+          <p class="dialog-desc">
+            当前有多个后续节点同时满足流转条件，流程无法自动判断去向，请显式选定。
+          </p>
+        </div>
+        <button
+          class="icon-btn dialog-close"
+          type="button"
+          aria-label="关闭"
+          @click="resetRoute"
+        >
+          <AppIcon name="x" />
+        </button>
+      </div>
+    </template>
+
+    <el-radio-group
+      v-model="routePicked"
+      class="route-options"
+    >
+      <el-radio
+        v-for="node in routeNodes"
+        :key="node.activityId"
+        :value="node.activityId"
+        class="route-option"
+        border
+      >
+        <span class="route-copy">
+          <b>{{ node.nodeName || node.activityId }}</b>
+          <em>{{ nodeTypeLabel(node) }}</em>
+        </span>
+      </el-radio>
+    </el-radio-group>
+
+    <template #footer>
+      <div class="dialog-foot">
+        <span class="foot-note">{{ routeAction === 'approve' ? '按「通过」提交' : '按「驳回」提交' }}，选定后流程将直接到达该节点。</span>
+        <el-button @click="resetRoute">
+          取消
+        </el-button>
+        <el-button
+          type="primary"
+          :loading="routeSubmitting"
+          @click="confirmRoute"
+        >
+          <AppIcon name="check" />确认提交
+        </el-button>
+      </div>
+    </template>
+  </el-dialog>
 </template>
 
 <style scoped>
@@ -1837,5 +2001,39 @@ async function confirmTransfer(): Promise<void> {
     flex: 1;
     justify-content: center;
   }
+}
+
+/* 提交去向选择:候选节点纵排单列,形态对齐模型创建弹窗的卡片单选。 */
+.route-options {
+  display: grid;
+  width: 100%;
+  gap: 10px;
+}
+
+.route-option {
+  width: 100%;
+  margin-right: 0;
+}
+
+.route-option :deep(.el-radio__label) {
+  display: flex;
+  width: 100%;
+}
+
+.route-copy {
+  display: grid;
+  gap: 2px;
+}
+
+.route-copy b {
+  color: var(--text-1);
+  font-size: 12.5px;
+  font-weight: 600;
+}
+
+.route-copy em {
+  color: var(--text-3);
+  font-size: 10px;
+  font-style: normal;
 }
 </style>
