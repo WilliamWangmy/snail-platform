@@ -17,6 +17,6 @@ public record WorkflowStartCommand(
         String businessKey,
         /** 单据标题:落进流程实例名,待办列表与提醒文案都读它 */
         String title,
-        /** 流程变量,只准标量(String/Integer/Double/Boolean);网关会拒绝对象型并剔除 initiator */
+        /** 流程变量,只准标量(String/Integer/Double/Boolean)与标量列表(会签名单);网关会拒绝对象型并剔除 initiator */
         Map<String, Object> variables) {
 }

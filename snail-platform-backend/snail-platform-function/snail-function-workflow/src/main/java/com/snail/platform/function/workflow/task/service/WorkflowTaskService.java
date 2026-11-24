@@ -5,6 +5,7 @@ import com.snail.platform.framework.core.exception.BizException;
 import com.snail.platform.framework.core.response.PageResult;
 import com.snail.platform.framework.workflow.engine.WorkflowEngineGateway;
 import com.snail.platform.framework.workflow.engine.WorkflowInstance;
+import com.snail.platform.framework.workflow.engine.WorkflowNextNodes;
 import com.snail.platform.framework.workflow.engine.WorkflowTask;
 import com.snail.platform.function.system.api.UserBriefPort;
 import com.snail.platform.function.system.api.UserBriefPort.UserBrief;
@@ -12,6 +13,7 @@ import com.snail.platform.function.workflow.api.WorkflowStatus;
 import com.snail.platform.function.workflow.support.WorkflowOutcomeDispatcher;
 import com.snail.platform.function.workflow.task.dto.WorkflowDoneVO;
 import com.snail.platform.function.workflow.task.dto.WorkflowHandleRequest;
+import com.snail.platform.function.workflow.task.dto.WorkflowNextNodesVO;
 import com.snail.platform.function.workflow.task.dto.WorkflowTaskQuery;
 import com.snail.platform.function.workflow.task.dto.WorkflowTodoVO;
 import com.snail.platform.function.workflow.task.dto.WorkflowTransferRequest;
@@ -32,11 +34,18 @@ import org.springframework.transaction.annotation.Transactional;
  * 上游:WorkflowTaskController;下游:framework-workflow 网关(引擎一切读写只经它)、
  * 审批台账 WorkflowTaskRecordService、通知 WorkflowNotifyService、结果回调 WorkflowOutcomeDispatcher、用户档案 UserBriefPort。
  * 口径:
- * 1) 办理权只在网关判(租户 + 办理人/候选角色),本层不重复判也不绕过——重复判就会有第二套答案;
+ * 1) 办理权只在网关判(租户 + 办理人/候选角色/抢签候选用户),本层不重复判也不绕过——重复判就会有第二套答案;
  * 2) 动作与留痕同事务,引擎写成功、台账失败即整体回滚,不给"流程走了却没记录"留缝;
  * 3) 展示名在查询时刻从用户档案取(列表说"现在叫什么"),台账里的快照才是"当时叫什么";
- * 4) 通过/驳回只往流程变量写一个布尔 approved,由定义的网关分支决定去向——平台不解释流程语义;
- * 5) 通知只在事务提交后发,发不出去不影响已成立的审批。
+ * 4) 通过/驳回往流程变量写一个布尔 approved,去向由定义分支决定;提交前先按「现有变量+本次结果」
+ *    预测下一节点:一个都没有即拒绝提交并提示联系管理员,有条出线算不出来即点名拒绝,
+ *    多个互斥分支同时满足必须由办理人指定,平台用引擎的 changeActivityState 直达选定节点,
+ *    不再赌网关的声明顺序;选定项必须落在候选内,不需要选时不接受目标节点(见 requireRoutable);
+ * 5) 并行支路上的驳回是整单动作:支路被发布闸门钉成"一条无条件直连线到汇聚",画不出退回目标,
+ *    所以这一支一否就终止整个实例(引擎删实例),兄弟支线的在册待办随之消失并逐人收到说明。
+ *    不这么做的话,驳回的那支走掉了、另一支还停在汇聚口等一个永远不会来的同伴——实例在途、无待办、
+ *    谁也办不动;这是实测出来的僵尸单,不是假想;
+ * 6) 通知只在事务提交后发,发不出去不影响已成立的审批。
  */
 @Service
 public class WorkflowTaskService {
@@ -119,16 +128,29 @@ public class WorkflowTaskService {
                 recordService.businessTypeOf(task.instanceId()), instance.businessKey(), request.comment()));
     }
 
-    /** 通过:办理并推进流程,结果变量为 true */
+    /** 通过:办理并推进流程,结果变量为 true;多分支同时满足时按 targetNodeId 直达 */
     @Transactional
     public void approve(String taskId, WorkflowHandleRequest request) {
-        handle(taskId, request.comment(), true);
+        handle(taskId, request.comment(), true, request.targetNodeId());
     }
 
     /** 驳回:同样是办理动作,只是把流程推向"不通过"那一侧 */
     @Transactional
     public void reject(String taskId, WorkflowHandleRequest request) {
-        handle(taskId, request.comment(), false);
+        handle(taskId, request.comment(), false, request.targetNodeId());
+    }
+
+    /**
+     * 办理前的只读预测:按动作结果推演下一节点,告诉前端要不要人选、有哪些可选。
+     * 与 approve/reject 内部用的是同一套预测口径——展示与强制必须同源,否则"提示一个样、提交另一个样"。
+     */
+    public WorkflowNextNodesVO nextNodes(String taskId, boolean approved) {
+        WorkflowNextNodes next = gateway.predictNextNodes(taskId, Map.of(VARIABLE_APPROVED, approved));
+        List<WorkflowNextNodesVO.Node> nodes = next.nodes().stream()
+                .map(node -> new WorkflowNextNodesVO.Node(node.activityId(), node.nodeName(), node.nodeType()))
+                .toList();
+        return new WorkflowNextNodesVO(nodes, next.requireSelect(), next.blockedReason(),
+                next.parallelBranch(), next.waitingReason());
     }
 
     /**
@@ -152,28 +174,83 @@ public class WorkflowTaskService {
                 List.of(target.userId()));
     }
 
-    /** 办理的共同路径:取坐标→推进引擎→落台账→按后续节点情况发提醒 */
-    private void handle(String taskId, String comment, boolean approved) {
+    /** 办理的共同路径:取坐标→预测下一节点定提交方式→推进引擎→落台账→按后续节点情况发提醒 */
+    private void handle(String taskId, String comment, boolean approved, String targetNodeId) {
         WorkflowTask task = gateway.requireHandlableTask(taskId);
         WorkflowInstance instance = gateway.requireInstance(task.instanceId());
         String businessType = recordService.businessTypeOf(task.instanceId());
-        gateway.complete(taskId, Map.of(VARIABLE_APPROVED, approved));
+        WorkflowNextNodes next = gateway.predictNextNodes(taskId, Map.of(VARIABLE_APPROVED, approved));
+        String target = targetNodeId == null || targetNodeId.isBlank() ? null : targetNodeId.trim();
+        requireRoutable(next, target);
+        // 并行支路上的驳回没有"退回哪个节点"可画(闸门保证支路是直连线),剩下的语义只有一个:整单不通过。
+        // 先把兄弟支线的在册任务抄下来——实例一终止,这些待办就查不到了,而它们消失得给个说法。
+        List<WorkflowTask> siblings = !approved && next.parallelBranch()
+                ? gateway.findTasksOfInstance(instance.id()).stream()
+                        .filter(other -> !other.id().equals(taskId)).toList()
+                : List.of();
+        // 办结前在册的任务 id:办结后要按差集发提醒。并发区间里剩下的那几个待办在提交之前就已经存在,
+        // 不滤掉就是每办完一个人,还在办的人再收一张同名「待办提醒」(三人会签实测收到两条)。
+        Set<String> alreadyOpen = gateway.findTasksOfInstance(instance.id()).stream()
+                .map(WorkflowTask::id).collect(Collectors.toCollection(LinkedHashSet::new));
+        if (!approved && next.parallelBranch()) {
+            gateway.rejectWholeInstance(instance.id(), comment);
+        } else if (next.requireSelect()) {
+            gateway.completeToNode(taskId, target, Map.of(VARIABLE_APPROVED, approved));
+        } else {
+            gateway.complete(taskId, Map.of(VARIABLE_APPROVED, approved));
+        }
         recordService.record(Trace.ofTask(approved
                         ? WorkflowTaskRecordService.ACTION_APPROVE : WorkflowTaskRecordService.ACTION_REJECT,
                 task, businessType, instance.businessKey(), comment));
 
-        List<WorkflowTask> nextTasks = gateway.findTasksOfInstance(instance.id());
-        if (nextTasks.isEmpty()) {
+        List<WorkflowTask> openTasks = gateway.findTasksOfInstance(instance.id());
+        if (openTasks.isEmpty()) {
             notifyOutcome(instance, approved);
+            // 整单驳回要单独交代:兄弟支线的待办是随实例一起消失的,不说一句就是凭空蒸发
+            if (!siblings.isEmpty()) {
+                notifyService.notifyRejectedByPeer(siblings, instance.name(), instance.businessKey());
+            }
             // 流程走完:把结果交给认领该业务类型的模块。没挂业务的裸流程 businessType 为空,派发即静默跳过
             outcomeDispatcher.dispatch(businessType, instance.businessKey(), instance.id(),
                     approved ? WorkflowStatus.APPROVED : WorkflowStatus.REJECTED);
             return;
         }
-        nextTasks.forEach(next -> {
-            notifyService.remindTodo(next, instance.name(), instance.businessKey());
-            notifyService.notifyCc(next, instance.name(), instance.businessKey());
-        });
+        // 到这儿实例仍在途:可能只是别的支线还没办完(零张新待办),也可能是本次真的推进出了新节点。
+        // 只对新生成的待办发提醒,别拿"还剩几张"当"新出几张"。
+        openTasks.stream()
+                .filter(created -> !alreadyOpen.contains(created.id()))
+                .forEach(nextTask -> {
+                    notifyService.remindTodo(nextTask, instance.name(), instance.businessKey());
+                    notifyService.notifyCc(nextTask, instance.name(), instance.businessKey());
+                });
+    }
+
+    /**
+     * 提交前的去向强制,与 nextNodes 端点同源(展示与执法两套答案就是「提示一个样、提交另一个样」):
+     * 1) 判不准——有条出线算不出来,引擎真走到那一步同样报错,点名拒绝好过让实例卡死在途;
+     * 2) 候选为空——没有任何分支满足,定义或变量出了问题;
+     * 3) 带了 targetNodeId 就必须落在候选里,越界一律拒——否则等于允许把单子投到图上不相邻的节点;
+     * 4) 不需要选时只允许一个落点:隐式扇出/并行网关会同时生成多个后继,挑其中一个交不成,只能整体生成。
+     */
+    private static void requireRoutable(WorkflowNextNodes next, String target) {
+        if (next.blocked()) {
+            throw BizException.badRequest(next.blockedReason());
+        }
+        if (next.nodes().isEmpty()) {
+            throw BizException.badRequest("无节点可以提交,请联系系统管理员");
+        }
+        if (target == null) {
+            if (next.requireSelect()) {
+                throw BizException.badRequest("多个节点同时满足提交条件,请先选择提交到的目标节点");
+            }
+            return;
+        }
+        if (next.nodes().stream().noneMatch(node -> node.activityId().equals(target))) {
+            throw BizException.badRequest("目标节点不在当前可选范围内,请重新选择");
+        }
+        if (!next.requireSelect()) {
+            throw BizException.badRequest("当前提交的多个后继会同时生成,无需指定目标节点,请刷新后重新提交");
+        }
     }
 
     /** 流程办结:告知发起人结果。发起人自己办的最后一 step 不给自己发通知 */

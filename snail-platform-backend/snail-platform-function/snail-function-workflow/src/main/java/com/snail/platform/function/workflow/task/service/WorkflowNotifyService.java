@@ -142,6 +142,24 @@ public class WorkflowNotifyService {
                 List.copyOf(recipients));
     }
 
+    /**
+     * 并行支路上有人驳回、整单随之终止:给其余在册办理人一句话。
+     * 与撤销通知同形,但结论必须写「被驳回」——办理人要知道的是这张单是被人否了还是被发起人收了,
+     * 两者的后续动作完全不同(前者可以改单重报,后者要等人重新发起)。
+     * 收件人同样跨任务去重:一个人卡在两条支线上不该收到两条一样的通知。
+     */
+    public void notifyRejectedByPeer(List<WorkflowTask> openTasks, String instanceName, String businessKey) {
+        Set<Long> recipients = new LinkedHashSet<>();
+        openTasks.forEach(task -> recipients.addAll(recipientsOf(task)));
+        if (recipients.isEmpty()) {
+            return;
+        }
+        notifyUsers("整单已驳回:" + blankTo(instanceName, "流程"),
+                "「" + blankTo(instanceName, "流程") + "」已被并行审批的同事驳回,您的待办无需再办理。"
+                        + coordinate(businessKey),
+                List.copyOf(recipients));
+    }
+
     private static String blankTo(String raw, String fallback) {
         return raw == null || raw.isBlank() ? fallback : raw;
     }

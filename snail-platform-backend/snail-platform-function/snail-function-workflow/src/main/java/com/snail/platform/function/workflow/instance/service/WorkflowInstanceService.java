@@ -102,11 +102,17 @@ public class WorkflowInstanceService implements WorkflowApi {
                 variablesOf(command));
         recordService.record(Trace.ofInstance(WorkflowTaskRecordService.ACTION_START, instance.id(),
                 businessType, businessKey, null));
-        gateway.findTasksOfInstance(instance.id())
-                .forEach(next -> {
-                    notifyService.remindTodo(next, instance.name(), businessKey);
-                    notifyService.notifyCc(next, instance.name(), businessKey);
-                });
+        List<WorkflowTask> openTasks = gateway.findTasksOfInstance(instance.id());
+        if (openTasks.isEmpty()) {
+            // 发起即办结:定义里没有任何人工节点被走到(比如排他网关直接判到结束事件)。
+            // 没有待办可提醒,但结果必须派发出去——否则业务单永远停在「审批中」,而流程其实已经走完了。
+            outcomeDispatcher.dispatch(businessType, businessKey, instance.id(), WorkflowStatus.APPROVED);
+            return new StartResult(instance.id(), instance.definitionId());
+        }
+        openTasks.forEach(next -> {
+            notifyService.remindTodo(next, instance.name(), businessKey);
+            notifyService.notifyCc(next, instance.name(), businessKey);
+        });
         return new StartResult(instance.id(), instance.definitionId());
     }
 
