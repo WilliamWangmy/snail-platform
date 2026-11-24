@@ -392,25 +392,6 @@ onBeforeUnmount(() => {
               </button>
             </template>
 
-            <div class="msg-head">
-              <span
-                class="msg-head-tile"
-                aria-hidden="true"
-              >
-                <AppIcon
-                  name="bell"
-                  :size="17"
-                />
-              </span>
-              <span class="msg-head-copy">
-                <b>消息中心</b>
-                <small>MESSAGES · UNREAD FEED</small>
-              </span>
-              <span
-                class="msg-head-pill"
-                :class="{ 'is-zero': unread === 0 }"
-              >{{ unread > 0 ? `${unread} 条未读` : '没有未读' }}</span>
-            </div>
             <ul
               v-if="latestUnread.length"
               class="msg-list"

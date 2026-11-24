@@ -659,61 +659,6 @@ body {
   display: none;
 }
 
-.msg-head {
-  display: flex;
-  align-items: center;
-  gap: 10px;
-  padding: 14px 16px;
-  border-bottom: 1px solid var(--app-line);
-}
-
-.msg-head-tile {
-  display: grid;
-  width: 36px;
-  height: 36px;
-  flex: none;
-  place-items: center;
-  border-radius: 10px;
-  background: rgba(var(--app-primary-rgb), 0.1);
-  color: var(--app-primary);
-}
-
-.msg-head-copy {
-  display: grid;
-  flex: 1;
-  min-width: 0;
-  gap: 2px;
-}
-
-.msg-head-copy b {
-  color: var(--app-ink);
-  font-size: 14px;
-  font-weight: 600;
-}
-
-.msg-head-copy small {
-  color: var(--app-muted);
-  font-family: var(--app-font-mono);
-  font-size: 8.5px;
-  letter-spacing: 0.14em;
-}
-
-.msg-head-pill {
-  flex: none;
-  padding: 3px 9px;
-  border-radius: 999px;
-  background: rgba(var(--app-primary-rgb), 0.1);
-  color: var(--app-primary);
-  font-size: 10px;
-  font-weight: 500;
-  white-space: nowrap;
-}
-
-.msg-head-pill.is-zero {
-  background: var(--app-soft-2);
-  color: var(--app-muted);
-}
-
 /* 可视区固定约 5 行,更多未读在面板内滚动查看。 */
 .msg-list {
   max-height: 282px;
