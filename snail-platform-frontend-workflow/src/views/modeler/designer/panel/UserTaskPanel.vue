@@ -2,6 +2,7 @@
 /**
  * 用户任务面板：审批模式两维设置（单人绑定（指定人员/候选组/创建人）/ 多人执行方式+通过条件）、
  * 通知方式、抄送人、办理按钮设置。切换保留/清空规则见设计文档 5.3 定稿项。
+ * 一期口径：会签（多实例）不开放新建，点「多人审批」只给并行网关引导；存量会签节点照常回显编辑。
  * 本组件以 :key="element.id" 挂载，选中切换即重挂载，状态从 businessObject 一次性回显。
  */
 import { computed, ref, watch } from 'vue';
@@ -78,7 +79,8 @@ function commitElementId(): void {
 
 const APPROVE_MODE_OPTIONS = [
   { label: '单人审批', value: 'single' },
-  { label: '多人审批', value: 'multi' },
+  // 一期不开放新建会签：多人同审请画并行网关。存量会签节点仍按本项回显为「多人审批（会签）」
+  { label: '多人审批（会签，改并行网关）', value: 'multi' },
 ];
 
 /* ------------------------------ 状态派生（自 businessObject 回显） ------------------------------ */
@@ -156,23 +158,20 @@ function hasMultiConfig(): boolean {
   return Boolean(multiInstance.value || readFlowableAttr(props.element, 'candidateUsers'));
 }
 
-function hasSingleConfig(): boolean {
-  return Boolean(readFlowableAttr(props.element, 'assignee') || readFlowableAttr(props.element, 'candidateGroups'));
-}
-
 async function switchApproveMode(mode: ApproveMode): Promise<void> {
   if (mode === approveMode.value) return;
 
   if (mode === 'multi') {
-    if (hasSingleConfig() && !(await confirmLoss('切换为多人审批将清除已配置的审批人绑定，是否继续？'))) return;
-    writeFlowableAttrs(props.services.modeling, props.element, {
-      assignee: '',
-      candidateGroups: '',
-      candidateUsers: '',
-      collection: '',
-      elementVariable: '',
-    });
-    enterMultiInstance();
+    // 一期不开放新建会签（多实例）：并发只交并行网关一条路。
+    // 理由不是"还没做完"，是会签绕开了整单驳回与等待提示的判定口径（那两处只认并行网关扇出的支路），
+    // 而"全部通过才算过"在会签上又只是面板里自由填的一串完成条件，平台不解释。
+    // 存量带 multiInstanceLoopCharacteristics 的节点照常回显与编辑（走下面的 multi 分支），只堵新建。
+    await ElMessageBox.alert(
+      '多人同时审批请用「并行网关」表达：在本节点后接一个并行网关扇出给各审批人，末端再用同一个并行网关汇聚收口，'
+        + '引擎会等所有人办完才往下走。会签（多实例）本期不开放新建。',
+      '多人审批请用并行网关',
+      { type: 'info', confirmButtonText: '知道了' },
+    ).catch(() => undefined);
     return;
   }
 
@@ -388,7 +387,7 @@ const candidateUsers = computed(() => {
           @change="(v: string | number | boolean) => switchApproveMode(v as ApproveMode)"
         />
         <p class="field-hint section-hint">
-          单人：节点生成一条任务；多人：按执行方式生成多条任务。
+          单人：节点生成一条任务。要多人同时审批并等所有人办完，请在本节点后接并行网关扇出、末端同一网关汇聚（会签一期不开放新建）。
         </p>
       </div>
 
