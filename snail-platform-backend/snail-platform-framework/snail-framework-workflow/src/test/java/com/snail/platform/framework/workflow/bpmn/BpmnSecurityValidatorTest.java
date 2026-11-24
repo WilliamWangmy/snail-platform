@@ -38,15 +38,266 @@ class BpmnSecurityValidatorTest {
                 <startEvent id="start"/>
                 <sequenceFlow id="f1" sourceRef="start" targetRef="gw"/>
                 <exclusiveGateway id="gw"/>
-                <sequenceFlow id="f2" sourceRef="gw" targetRef="join">
+                <sequenceFlow id="f2" sourceRef="gw" targetRef="approve">
                   <conditionExpression xsi:type="tFormalExpression"><![CDATA[${amount > 1000}]]></conditionExpression>
                 </sequenceFlow>
-                <sequenceFlow id="f3" sourceRef="gw" targetRef="approve"/>
-                <parallelGateway id="join"/>
-                <sequenceFlow id="f4" sourceRef="join" targetRef="approve"/>
+                <sequenceFlow id="f3" sourceRef="gw" targetRef="endSmall"/>
                 <userTask id="approve" name="审批" flowable:assignee="${initiator}"/>
-                <sequenceFlow id="f5" sourceRef="approve" targetRef="end"/>
+                <sequenceFlow id="f4" sourceRef="approve" targetRef="end"/>
+                <endEvent id="end"/>
+                <endEvent id="endSmall"/>""")));
+    }
+
+    /**
+     * 排他网关的多条出线打进同一个节点:排他网关只走一条,永远只有一个 token 落进去。
+     * 这是"小额/大额同一审批人"的标准画法,多条入线本身不是并发,不能拦。
+     */
+    @Test
+    void acceptsExclusiveMergeOntoOneTask() {
+        assertEquals("p", validator.validate(wrap("p", """
+                <startEvent id="start"/>
+                <sequenceFlow id="f1" sourceRef="start" targetRef="gw"/>
+                <exclusiveGateway id="gw"/>
+                <sequenceFlow id="f2" sourceRef="gw" targetRef="approve">
+                  <conditionExpression xsi:type="tFormalExpression"><![CDATA[${amount > 1000}]]></conditionExpression>
+                </sequenceFlow>
+                <sequenceFlow id="f3" sourceRef="gw" targetRef="approve">
+                  <conditionExpression xsi:type="tFormalExpression"><![CDATA[${amount <= 1000}]]></conditionExpression>
+                </sequenceFlow>
+                <userTask id="approve" name="审批" flowable:assignee="${initiator}"/>
+                <sequenceFlow id="f4" sourceRef="approve" targetRef="end"/>
                 <endEvent id="end"/>""")));
+    }
+
+    /**
+     * 审批节点自己拉两条线 = 隐式扇出:引擎同时生成两张待办且互不等待,而等待提示与整单驳回
+     * 都只认并行网关,这条路上一个都不触发。设计器里两条线一拉就能画出来,必须发布时拦下。
+     */
+    @Test
+    void rejectsImplicitForkFromUserTask() {
+        assertBodyRejected("""
+                <startEvent id="start"/>
+                <sequenceFlow id="f1" sourceRef="start" targetRef="a"/>
+                <userTask id="a" name="李四审批"/>
+                <userTask id="b" name="王五审批"/>
+                <userTask id="c" name="赵六审批"/>
+                <sequenceFlow id="f2" sourceRef="a" targetRef="b"/>
+                <sequenceFlow id="f3" sourceRef="a" targetRef="c"/>
+                <sequenceFlow id="f4" sourceRef="b" targetRef="end"/>
+                <sequenceFlow id="f5" sourceRef="c" targetRef="end2"/>
+                <endEvent id="end"/>
+                <endEvent id="end2"/>""", "隐式并行");
+    }
+
+    /** 开始事件分叉同理:第一道就同时发两张单,后面没人等齐 */
+    @Test
+    void rejectsImplicitForkFromStartEvent() {
+        assertBodyRejected("""
+                <startEvent id="start"/>
+                <userTask id="a" name="甲"/>
+                <userTask id="b" name="乙"/>
+                <sequenceFlow id="f1" sourceRef="start" targetRef="a"/>
+                <sequenceFlow id="f2" sourceRef="start" targetRef="b"/>
+                <sequenceFlow id="f3" sourceRef="a" targetRef="end"/>
+                <sequenceFlow id="f4" sourceRef="b" targetRef="end"/>""", "隐式并行");
+    }
+
+    /**
+     * 排他网关只有一条出线却带条件:引擎只在两条以上出线里挑,这条条件永远不会被判定,
+     * 而部署时引擎抛的是 flowable-exclusive-gateway-condition-not-allowed-on-single-seq-flow
+     * 一屏英文。发布闸门先拦下并给中文出路(去掉条件 / 补另一个去向)。
+     */
+    @Test
+    void rejectsConditionOnSingleExclusiveOutgoing() {
+        assertBodyRejected("""
+                <startEvent id="start"/>
+                <sequenceFlow id="f1" sourceRef="start" targetRef="gw"/>
+                <exclusiveGateway id="gw" name="金额判断"/>
+                <sequenceFlow id="f2" sourceRef="gw" targetRef="approve">
+                  <conditionExpression xsi:type="tFormalExpression"><![CDATA[${amount > 1000}]]></conditionExpression>
+                </sequenceFlow>
+                <userTask id="approve" name="审批" flowable:assignee="1"/>
+                <sequenceFlow id="f3" sourceRef="approve" targetRef="end"/>
+                <endEvent id="end"/>""", "只有一条出线却带了条件");
+    }
+
+    /** 同一形状去掉条件即正常:单出线无条件直连是常规画法,不能连带误伤 */
+    @Test
+    void acceptsUnconditionalSingleExclusiveOutgoing() {
+        assertEquals("p", validator.validate(wrap("p", """
+                <startEvent id="start"/>
+                <sequenceFlow id="f1" sourceRef="start" targetRef="gw"/>
+                <exclusiveGateway id="gw" name="金额判断"/>
+                <sequenceFlow id="f2" sourceRef="gw" targetRef="approve"/>
+                <userTask id="approve" name="审批" flowable:assignee="1"/>
+                <sequenceFlow id="f3" sourceRef="approve" targetRef="end"/>
+                <endEvent id="end"/>""")));
+    }
+
+    /**
+     * 驳回线绕回上游审批节点:该节点因此有两条入线(正向 + 驳回),但全程只有一个 token 在走,
+     * 不存在"被执行两次"。这是「回退到指定节点」的标准画法,闸门不能误伤。
+     */
+    @Test
+    void acceptsRejectBackEdgeToEarlierTask() {
+        assertEquals("p", validator.validate(wrap("p", """
+                <startEvent id="start"/>
+                <sequenceFlow id="f1" sourceRef="start" targetRef="first"/>
+                <userTask id="first" name="一级审批" flowable:assignee="${initiator}"/>
+                <sequenceFlow id="f2" sourceRef="first" targetRef="gw"/>
+                <exclusiveGateway id="gw"/>
+                <sequenceFlow id="f3" sourceRef="gw" targetRef="second">
+                  <conditionExpression xsi:type="tFormalExpression"><![CDATA[${approved}]]></conditionExpression>
+                </sequenceFlow>
+                <sequenceFlow id="f4" sourceRef="gw" targetRef="first">
+                  <conditionExpression xsi:type="tFormalExpression"><![CDATA[${!approved}]]></conditionExpression>
+                </sequenceFlow>
+                <userTask id="second" name="二级审批" flowable:candidateGroups="1001"/>
+                <sequenceFlow id="f5" sourceRef="second" targetRef="end"/>
+                <endEvent id="end"/>""")));
+    }
+
+    /**
+     * 两条分支打进同一个结束事件(小额直接结束、大额审批后结束):排他网关只走一条,只有一个 token,
+     * 也必须放行——一个结束事件被多条线汇入是设计器里的常态。
+     */
+    @Test
+    void acceptsBranchesSharingOneEndEvent() {
+        assertEquals("p", validator.validate(wrap("p", """
+                <startEvent id="start"/>
+                <sequenceFlow id="f1" sourceRef="start" targetRef="gw"/>
+                <exclusiveGateway id="gw"/>
+                <sequenceFlow id="f2" sourceRef="gw" targetRef="approve">
+                  <conditionExpression xsi:type="tFormalExpression"><![CDATA[${amount > 1000}]]></conditionExpression>
+                </sequenceFlow>
+                <sequenceFlow id="f3" sourceRef="gw" targetRef="end"/>
+                <userTask id="approve" name="审批" flowable:candidateGroups="1001"/>
+                <sequenceFlow id="f4" sourceRef="approve" targetRef="end"/>
+                <endEvent id="end"/>""")));
+    }
+
+    /**
+     * 三条并行支线里有两条在半路汇进同一个审批框:汇聚网关只等得到两个 token,而该节点会被执行两次、
+     * 生成两张相同待办。并行区间的汇合只允许发生在汇聚网关上。
+     */
+    @Test
+    void rejectsParallelBranchesSharingOneTask() {
+        assertBodyRejected("""
+                <startEvent id="start"/>
+                <sequenceFlow id="f1" sourceRef="start" targetRef="split"/>
+                <parallelGateway id="split"/>
+                <sequenceFlow id="f2" sourceRef="split" targetRef="a"/>
+                <sequenceFlow id="f3" sourceRef="split" targetRef="b"/>
+                <sequenceFlow id="f4" sourceRef="split" targetRef="c"/>
+                <userTask id="a" name="甲"/>
+                <userTask id="b" name="乙"/>
+                <userTask id="c" name="丙"/>
+                <userTask id="d" name="丁"/>
+                <sequenceFlow id="f5" sourceRef="a" targetRef="d"/>
+                <sequenceFlow id="f6" sourceRef="b" targetRef="d"/>
+                <sequenceFlow id="f7" sourceRef="c" targetRef="join"/>
+                <sequenceFlow id="f8" sourceRef="d" targetRef="join"/>
+                <parallelGateway id="join"/>
+                <sequenceFlow id="f9" sourceRef="join" targetRef="end"/>
+                <endEvent id="end"/>""", "共用节点");
+    }
+
+    /**
+     * 并行扇出+汇聚成对、每条支路用无条件线直连汇聚:这是平台交出的"全部审批人都办完才进下一步"
+     * 的唯一形状,必须放行。
+     */
+    @Test
+    void acceptsPairedParallelGatewayWithStraightBranches() {
+        assertEquals("p", validator.validate(wrap("p", PARALLEL_OK)));
+    }
+
+    /**
+     * 支路里画条件线(最常见的写法是给每个并行审批人接一条"驳回→结束")会造僵尸单:
+     * 驳回的那支走掉了,另一支的 token 永远停在汇聚口等一个不会来的同伴——
+     * 实测结果是实例在途、无任何待办、谁也办不动。发布时就拦下。
+     */
+    @Test
+    void rejectsConditionFlowInsideParallelBranch() {
+        assertBodyRejected(PARALLEL_OK
+                .replace("<sequenceFlow id=\"f4\" sourceRef=\"a\" targetRef=\"join\"/>",
+                        """
+                        <sequenceFlow id="f4" sourceRef="a" targetRef="join">
+                          <conditionExpression xsi:type="tFormalExpression"><![CDATA[${approved}]]></conditionExpression>
+                        </sequenceFlow>"""), "不允许带条件");
+    }
+
+    /** 支路分叉(一条支线接两个去向)同样破口:选其中一个交不成,汇聚会等不到另一条 */
+    @Test
+    void rejectsForkInsideParallelBranch() {
+        assertBodyRejected(PARALLEL_OK
+                .replace("<sequenceFlow id=\"f5\" sourceRef=\"b\" targetRef=\"join\"/>",
+                        "<sequenceFlow id=\"f5\" sourceRef=\"b\" targetRef=\"join\"/>\n"
+                                + "<sequenceFlow id=\"f8\" sourceRef=\"b\" targetRef=\"late\"/>\n"
+                                + "<userTask id=\"late\" name=\"后补\"/>\n"
+                                + "<sequenceFlow id=\"f9\" sourceRef=\"late\" targetRef=\"join\"/>"),
+                "有且只有一条出线");
+    }
+
+    /** 支线直达结束事件、没有汇聚收口:汇聚永远等不到它 */
+    @Test
+    void rejectsParallelBranchThatNeverReachesJoin() {
+        assertBodyRejected("""
+                <startEvent id="start"/>
+                <sequenceFlow id="f1" sourceRef="start" targetRef="split"/>
+                <parallelGateway id="split"/>
+                <sequenceFlow id="f2" sourceRef="split" targetRef="a"/>
+                <sequenceFlow id="f3" sourceRef="split" targetRef="b"/>
+                <sequenceFlow id="f4" sourceRef="split" targetRef="c"/>
+                <userTask id="a" name="甲"/>
+                <userTask id="b" name="乙"/>
+                <userTask id="c" name="丙"/>
+                <sequenceFlow id="f5" sourceRef="a" targetRef="join"/>
+                <sequenceFlow id="f6" sourceRef="c" targetRef="join"/>
+                <sequenceFlow id="f7" sourceRef="b" targetRef="end"/>
+                <parallelGateway id="join"/>
+                <sequenceFlow id="f8" sourceRef="join" targetRef="d"/>
+                <userTask id="d" name="丁"/>
+                <sequenceFlow id="f9" sourceRef="d" targetRef="end2"/>
+                <endEvent id="end"/>
+                <endEvent id="end2"/>""", "没有汇聚网关收口");
+    }
+
+    /** 汇聚网关没有对应的扇出:并发 token 从哪来都说不清,运行期只会干等 */
+    @Test
+    void rejectsJoinWithoutSplit() {
+        assertBodyRejected("""
+                <startEvent id="start"/>
+                <sequenceFlow id="f1" sourceRef="start" targetRef="a"/>
+                <userTask id="a" name="甲"/>
+                <userTask id="b" name="乙"/>
+                <sequenceFlow id="f2" sourceRef="a" targetRef="join"/>
+                <sequenceFlow id="f3" sourceRef="b" targetRef="join"/>
+                <parallelGateway id="join"/>
+                <sequenceFlow id="f4" sourceRef="join" targetRef="end"/>
+                <endEvent id="end"/>""", "没有对应的并行扇出");
+    }
+
+    /** 同一个网关既扇出又汇聚 = 嵌套并行,v1 不交(支路边界一旦不唯一,整单驳回就没法定义) */
+    @Test
+    void rejectsNestedParallelOnOneGateway() {
+        assertBodyRejected("""
+                <startEvent id="start"/>
+                <sequenceFlow id="f1" sourceRef="start" targetRef="split"/>
+                <parallelGateway id="split"/>
+                <sequenceFlow id="f2" sourceRef="split" targetRef="a"/>
+                <sequenceFlow id="f3" sourceRef="split" targetRef="b"/>
+                <userTask id="a" name="甲"/>
+                <userTask id="b" name="乙"/>
+                <sequenceFlow id="f4" sourceRef="a" targetRef="nest"/>
+                <sequenceFlow id="f5" sourceRef="b" targetRef="nest"/>
+                <parallelGateway id="nest"/>
+                <sequenceFlow id="f6" sourceRef="nest" targetRef="c"/>
+                <sequenceFlow id="f7" sourceRef="nest" targetRef="d"/>
+                <userTask id="c" name="丙"/>
+                <userTask id="d" name="丁"/>
+                <sequenceFlow id="f8" sourceRef="c" targetRef="end"/>
+                <sequenceFlow id="f9" sourceRef="d" targetRef="end"/>
+                <endEvent id="end"/>""", "不支持嵌套并行");
     }
 
     /** 设计器用户任务面板全集:审批人绑定 + 抢签 + 业务标注(通知/抄送/办理按钮)都可落库进引擎 */
@@ -243,6 +494,26 @@ class BpmnSecurityValidatorTest {
         assertTrue(error.getMessage().contains(expectedKeyword),
                 "拒绝文案应包含 [" + expectedKeyword + "],实际:" + error.getMessage());
     }
+
+    /**
+     * 并行会审的标准形状:扇出 → 甲、乙两条单任务支线 → 汇聚 → 丁。
+     * 负例都在它基础上改一处,保证报出来的原因是那一处引起的。
+     */
+    private static final String PARALLEL_OK = """
+            <startEvent id="start"/>
+            <sequenceFlow id="f1" sourceRef="start" targetRef="split"/>
+            <parallelGateway id="split"/>
+            <sequenceFlow id="f2" sourceRef="split" targetRef="a"/>
+            <sequenceFlow id="f3" sourceRef="split" targetRef="b"/>
+            <userTask id="a" name="甲"/>
+            <userTask id="b" name="乙"/>
+            <sequenceFlow id="f4" sourceRef="a" targetRef="join"/>
+            <sequenceFlow id="f5" sourceRef="b" targetRef="join"/>
+            <parallelGateway id="join"/>
+            <sequenceFlow id="f6" sourceRef="join" targetRef="d"/>
+            <userTask id="d" name="丁"/>
+            <sequenceFlow id="f7" sourceRef="d" targetRef="end"/>
+            <endEvent id="end"/>""";
 
     /** 人工审批的最小骨架:开始→审批→结束 */
     private static final String SKELETON = """

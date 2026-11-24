@@ -7,7 +7,10 @@ import java.nio.charset.StandardCharsets;
 import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.Deque;
+import java.util.LinkedHashSet;
+import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.Set;
 import java.util.regex.Pattern;
 import javax.xml.XMLConstants;
@@ -71,16 +74,21 @@ public class BpmnSecurityValidator {
             "multiInstanceLoopCharacteristics", "completionCondition",
             "conditionExpression", "incoming", "outgoing");
 
+    /** 流转图的节点元素:连线靠 sourceRef/targetRef 指向这些 id,结构校验只在这张图上走 */
+    private static final Set<String> NODE_TAGS = Set.of(
+            "startEvent", "endEvent", "userTask", "exclusiveGateway", "parallelGateway");
+
     /**
      * 允许出现在模型元素上的无命名空间属性。
      * 刻意不含 expressionLanguage 与 typeLanguage:BPMN 规范允许用它们把求值语言切向
      * classpath 上的其它脚本引擎(如 Groovy/JUEL 实现),一旦放行,表达式字符白名单
      * 裁剪的对象就不再是平台认定的那门语言——裁剪被整体架空,故一并禁止。
+     * default(排他网关的兜底分支)放行但有结构校验,见 requireDefaultFlowConsistent。
      */
     private static final Set<String> ALLOWED_ATTRIBUTES = Set.of(
             "id", "name", "sourceRef", "targetRef", "isExecutable",
             "targetNamespace", "namespace",
-            "loopCharacteristics", "isSequential");
+            "loopCharacteristics", "isSequential", "default");
 
     /**
      * 允许的 Flowable 扩展属性:审批人绑定(单人/候选/抢签/会签)与面板业务标注。
@@ -131,6 +139,11 @@ public class BpmnSecurityValidator {
             checkAttributes(element);
             checkExpressions(element);
         }
+        requireDefaultFlowConsistent(elements);
+        FlowGraph graph = buildFlowGraph(elements);
+        requireParallelShapeConsistent(graph);
+        requireExplicitConcurrency(graph);
+        requireExclusiveGatewayNeedsBranching(graph);
         if (!PROCESS_ID_PATTERN.matcher(shape.processKey).matches()) {
             throw BizException.badRequest("流程标识不合法(小写字母开头,仅字母数字下划线):" + shape.processKey);
         }
@@ -213,6 +226,274 @@ public class BpmnSecurityValidator {
         if (shape.userTasks < 1) {
             throw BizException.badRequest("v1 只开放人工审批流程,至少需要一个用户任务");
         }
+    }
+
+    /**
+     * 默认分支的结构校验:设计器「设为源节点默认分支」写出的就是网关上的 default 属性。
+     * 只放行挂在排他网关上的 default,且它必须指向本网关的一条无条件出线——引擎的兜底语义是
+     * 「其它出线一条都不走时才走它」,条件挂上去就成永远走不到的死条件,指向别的网关或不存在的线
+     * 更是让兜底落空,运行期直接以「网关没有可走的出线」报错。放行进引擎再撞见,不如发布时就拦下。
+     */
+    private void requireDefaultFlowConsistent(List<Element> elements) {
+        Map<String, Element> flows = new LinkedHashMap<>();
+        for (Element element : elements) {
+            if (BPMN_MODEL_NS.equals(element.getNamespaceURI())
+                    && "sequenceFlow".equals(element.getLocalName())) {
+                flows.putIfAbsent(element.getAttribute("id"), element);
+            }
+        }
+        for (Element element : elements) {
+            if (!BPMN_MODEL_NS.equals(element.getNamespaceURI())) {
+                continue;
+            }
+            String defaultFlowId = element.getAttribute("default");
+            if (defaultFlowId == null || defaultFlowId.isBlank()) {
+                continue;
+            }
+            String nodeId = element.getAttribute("id");
+            if (!"exclusiveGateway".equals(element.getLocalName())) {
+                throw BizException.badRequest("默认分支只能挂在排他网关上,当前挂在 "
+                        + element.getLocalName() + "(" + nodeId + ")");
+            }
+            Element flow = flows.get(defaultFlowId);
+            if (flow == null) {
+                throw BizException.badRequest("排他网关 " + nodeId + " 的默认分支 " + defaultFlowId + " 不存在");
+            }
+            if (!nodeId.equals(flow.getAttribute("sourceRef"))) {
+                throw BizException.badRequest("默认分支 " + defaultFlowId + " 不是排他网关 "
+                        + nodeId + " 的出线");
+            }
+            if (hasCondition(flow)) {
+                throw BizException.badRequest("默认分支 " + defaultFlowId + " 不能再带条件:兜底的语义是无条件");
+            }
+        }
+    }
+
+    /**
+     * 流转图:结构校验的公共底座。节点表 + 每个节点的入线与出线,一次建好给各条规则复用,
+     * 免得同一个图在几处各拼一遍、拼法还不完全一样。
+     * 连线缺 sourceRef/targetRef 在这里就拒——所有结构规则都靠这两端定位,缺了只能往下蒙。
+     */
+    private record FlowGraph(Map<String, Element> nodes,
+                             Map<String, List<Element>> outgoing,
+                             Map<String, List<Element>> incoming) {
+    }
+
+    private FlowGraph buildFlowGraph(List<Element> elements) {
+        Map<String, Element> nodes = new LinkedHashMap<>();
+        Map<String, List<Element>> outgoing = new LinkedHashMap<>();
+        Map<String, List<Element>> incoming = new LinkedHashMap<>();
+        for (Element element : elements) {
+            if (!BPMN_MODEL_NS.equals(element.getNamespaceURI())) {
+                continue;
+            }
+            if ("sequenceFlow".equals(element.getLocalName())) {
+                String from = element.getAttribute("sourceRef");
+                String to = element.getAttribute("targetRef");
+                if (from.isBlank() || to.isBlank()) {
+                    throw BizException.badRequest("连线 " + element.getAttribute("id")
+                            + " 缺少 sourceRef 或 targetRef");
+                }
+                outgoing.computeIfAbsent(from, key -> new ArrayList<>()).add(element);
+                incoming.computeIfAbsent(to, key -> new ArrayList<>()).add(element);
+            } else if (NODE_TAGS.contains(element.getLocalName())) {
+                nodes.putIfAbsent(element.getAttribute("id"), element);
+            }
+        }
+        return new FlowGraph(nodes, outgoing, incoming);
+    }
+
+    /**
+     * 并发只能由并行网关表达:非网关节点自己拉两条出线是「隐式扇出」——看着像会审或分支,
+     * 引擎的实际行为是不管条件把每条出线都走一遍,同时生成多张互不等待的待办。
+     * 实测形状(李四→王五/赵六):王五办完赵六还在办,下游却已经开始收单,而等待提示与整单驳回
+     * 两处判定都只认并行网关,这条路上一个都不触发——承诺直接落空。
+     * <p>
+     * 这里只管扇出,不管汇合。少一个 token 才是重复待办的成因,而 token 只会变多不会在汇合处凭空出现:
+     * 同一个排他网关的多条出线打进同一节点、两条支线共用同一个结束事件、驳回线绕回上游审批节点,
+     * 全程都只有一个 token 在走,拦下来只会误伤这些常规画法。真正会同时到齐的多支线汇合(并行支路中途
+     * 共用同一个节点)由 requireParallelShapeConsistent 的支路口径负责,那里能分辨得出来。
+     */
+    private void requireExplicitConcurrency(FlowGraph graph) {
+        for (Map.Entry<String, List<Element>> entry : graph.outgoing().entrySet()) {
+            if (entry.getValue().size() < 2) {
+                continue;
+            }
+            Element node = graph.nodes().get(entry.getKey());
+            // 悬空的 sourceRef 由支路行走与引擎各自点名;网关的分叉是它自己的语义,不算隐式并发
+            if (node == null || isGateway(node)) {
+                continue;
+            }
+            throw BizException.badRequest("节点 " + label(node) + " 直接引出 " + entry.getValue().size()
+                    + " 条线,这是隐式并行:引擎会同时走掉每条线、生成多张互不等待的待办,连线上的条件在这里没有判定意义。"
+                    + "要按条件二选一,请在它后面接一个排他网关;要同时交给多人审批并等所有人办完,"
+                    + "请接并行网关扇出,并在末端用同一个并行网关汇聚");
+        }
+    }
+
+    /**
+     * 排他网关只有一个去向时不许带条件:引擎压根不做判定(它只在两条以上出线里挑第一条算真的),
+     * 结果是「这条线能不能走」变成了一个永远没人问的条件。放行进引擎就在部署期抛
+     * flowable-exclusive-gateway-condition-not-allowed-on-single-seq-flow,一屏英文报错砸给发布人。
+     */
+    private void requireExclusiveGatewayNeedsBranching(FlowGraph graph) {
+        for (Map.Entry<String, List<Element>> entry : graph.outgoing().entrySet()) {
+            if (entry.getValue().size() != 1) {
+                continue;
+            }
+            Element node = graph.nodes().get(entry.getKey());
+            if (node == null || !"exclusiveGateway".equals(node.getLocalName())) {
+                continue;
+            }
+            Element flow = entry.getValue().get(0);
+            if (!hasCondition(flow)) {
+                continue;
+            }
+            throw BizException.badRequest("排他网关 " + label(node) + " 只有一条出线却带了条件:"
+                    + "网关要在两条以上出线里挑,唯一出线不会被判定,这个条件毫无作用。"
+                    + "要么去掉这条线的条件(无条件直连),要么把另一个去向也画出来再接条件");
+        }
+    }
+
+    /** 只有网关的入/出线数才承载它自己的语义;非网关节点自己拉多条出线就是隐式并发 */
+    private static boolean isGateway(Element node) {
+        if (node == null) {
+            return false;
+        }
+        String tag = node.getLocalName();
+        return "exclusiveGateway".equals(tag) || "parallelGateway".equals(tag);
+    }
+
+    /** 报错文案里的节点指代:设计器给了名字就带名字,没给只报 id */
+    private static String label(Element node) {
+        String name = node.getAttribute("name");
+        return name.isBlank() ? node.getAttribute("id") : name + "(" + node.getAttribute("id") + ")";
+    }
+
+    /**
+     * 并行网关的结构闸门。「所有审批人都办完才进下一步」是平台对并行会审的承诺,而这份承诺完全押在
+     * 「扇出的每条支路都被同一个汇聚网关收口」上。支路里只要允许分叉、条件线、排他网关或直达结束事件,
+     * 支线上的一次驳回就会把另一条支路的 token 永远晾在汇聚口——实测产出一批「实例 RUNNING、
+     * 没有任何待办、waiting 为空」的僵尸单,谁也办不了,只能管理员撤回。
+     * 所以并行区间内只交一条形状:若干个用户任务用无条件连线串成一支,末端接汇聚网关。
+     * 分支判断请画在扇出之前或汇聚之后,那里网关的语义是完整的。
+     */
+    private void requireParallelShapeConsistent(FlowGraph graph) {
+        Map<String, Element> nodes = graph.nodes();
+        Map<String, List<Element>> outgoing = graph.outgoing();
+        Map<String, List<Element>> incoming = graph.incoming();
+
+        Set<String> joins = new LinkedHashSet<>();
+        Set<String> reachedJoins = new LinkedHashSet<>();
+        for (Element gateway : nodes.values()) {
+            if (!"parallelGateway".equals(gateway.getLocalName())) {
+                continue;
+            }
+            String id = gateway.getAttribute("id");
+            int inCount = incoming.getOrDefault(id, List.of()).size();
+            int outCount = outgoing.getOrDefault(id, List.of()).size();
+            if (inCount >= 2 && outCount >= 2) {
+                throw BizException.badRequest("并行网关 " + id + " 同时是扇出与汇聚(入线 " + inCount
+                        + " 条、出线 " + outCount + " 条),v1 不支持嵌套并行,请拆成两个并行网关");
+            }
+            if (inCount >= 2) {
+                if (outCount != 1) {
+                    throw BizException.badRequest("汇聚网关 " + id + " 收口后必须只有一条出线,当前 "
+                            + outCount + " 条");
+                }
+                joins.add(id);
+                continue;
+            }
+            if (outCount < 2) {
+                // 一进一出的并行网关只是过路点,不产生并发 token,不进本口径
+                continue;
+            }
+            Set<String> walked = new LinkedHashSet<>();
+            for (Element branch : outgoing.get(id)) {
+                reachedJoins.add(requireBranchReachesJoin(id, branch, nodes, outgoing, incoming, walked));
+            }
+        }
+        for (String join : joins) {
+            if (!reachedJoins.contains(join)) {
+                throw BizException.badRequest("汇聚网关 " + join + " 没有对应的并行扇出:它等不到任何支路");
+            }
+        }
+    }
+
+    /**
+     * 从扇出网关的一条支线出发,沿唯一无条件出线前进,必须且只能停在一个汇聚网关上;返回汇聚网关 id。
+     * 中途任何一种"支路自己跑了/走散了"的形状都在此拦下,文案点名支线首节点,设计器能直接定位。
+     * walked 是本次扇出各条支线已走过的节点集合(汇聚网关不算,它是唯一允许共用的终点):
+     * 两条支线在半路汇进同一个审批框,就是「每来一个 token 再执行一次」的隐式汇聚,同一节点两张待办,
+     * 汇聚该等几个人也数不清了。并行区间的汇合只允许发生在汇聚网关上。
+     */
+    private String requireBranchReachesJoin(String splitId, Element branch, Map<String, Element> nodes,
+                                            Map<String, List<Element>> outgoing,
+                                            Map<String, List<Element>> incoming,
+                                            Set<String> walked) {
+        String branchId = branch.getAttribute("targetRef");
+        String viaFlowId = branch.getAttribute("id");
+        Set<String> visited = new LinkedHashSet<>();
+        visited.add(splitId);
+        Element current = nodes.get(branchId);
+        while (true) {
+            if (current == null) {
+                throw BizException.badRequest("并行网关 " + splitId + " 的支路 " + branchId + " 上,连线 "
+                        + viaFlowId + " 指向了不存在的节点 " + branchId);
+            }
+            String id = current.getAttribute("id");
+            if (!visited.add(id)) {
+                throw BizException.badRequest("并行网关 " + splitId + " 的支路 " + branchId
+                        + " 绕回节点 " + id + ",并行支路不允许成环");
+            }
+            String tag = current.getLocalName();
+            if ("parallelGateway".equals(tag)) {
+                int inCount = incoming.getOrDefault(id, List.of()).size();
+                if (inCount >= 2) {
+                    return id;
+                }
+                throw BizException.badRequest("并行支路 " + branchId + " 上的并行网关 " + id
+                        + " 入线只有 " + inCount + " 条,不是汇聚网关");
+            }
+            if ("exclusiveGateway".equals(tag)) {
+                throw BizException.badRequest("并行支路 " + branchId + " 内不允许排他网关 " + id
+                        + ":并行区间只做同质会审,分支判断请画在扇出之前或汇聚之后");
+            }
+            if ("endEvent".equals(tag)) {
+                throw BizException.badRequest("并行支路 " + branchId + " 直达结束事件,没有汇聚网关收口:"
+                        + "汇聚会永远等不到这条支路");
+            }
+            if (!walked.add(id)) {
+                throw BizException.badRequest("并行网关 " + splitId + " 的支线 " + branchId
+                        + " 与另一条支线共用节点 " + label(current) + ":两条支线先后走到它,它会被执行两次、"
+                        + "生成两张相同待办。每条支线请走自己的节点,末端各用一条线接同一个并行网关汇聚");
+            }
+            List<Element> flows = outgoing.getOrDefault(id, List.of());
+            if (flows.size() != 1) {
+                throw BizException.badRequest("并行支路 " + branchId + " 内的节点 " + id
+                        + " 必须有且只有一条出线,当前 " + flows.size() + " 条");
+            }
+            Element flow = flows.get(0);
+            if (hasCondition(flow)) {
+                throw BizException.badRequest("并行支路 " + branchId + " 内的连线 "
+                        + flow.getAttribute("id") + " 不允许带条件:并行区间每条支线都会走,条件在这里没有判定意义");
+            }
+            viaFlowId = flow.getAttribute("id");
+            branchId = flow.getAttribute("targetRef");
+            current = nodes.get(branchId);
+        }
+    }
+
+    /** 连线是否带条件-expression(子元素 conditionExpression 有正文) */
+    private static boolean hasCondition(Element flow) {
+        for (Node child = flow.getFirstChild(); child != null; child = child.getNextSibling()) {
+            if (child.getNodeType() == Node.ELEMENT_NODE
+                    && "conditionExpression".equals(child.getLocalName())
+                    && !child.getTextContent().isBlank()) {
+                return true;
+            }
+        }
+        return false;
     }
 
     /** 元素级裁剪:展示与声明命名空间放行,模型命名空间只认白名单,其余命名空间元素直接拒 */
