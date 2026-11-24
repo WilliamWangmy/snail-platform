@@ -22,6 +22,7 @@ import java.util.concurrent.ConcurrentHashMap;
 import java.util.function.Supplier;
 import java.util.stream.Stream;
 import org.flowable.bpmn.model.BaseElement;
+import org.flowable.bpmn.model.BpmnModel;
 import org.flowable.bpmn.model.ExtensionAttribute;
 import org.flowable.bpmn.model.FlowElement;
 import org.flowable.bpmn.model.UserTask;
@@ -46,7 +47,7 @@ import org.springframework.stereotype.Component;
  * 本类把四件事钉死在同一处,任何一件漏出去都是隔离缺口:
  * 1) 租户——每个动作先取当前线程租户,写侧显式带 tenantId,读侧显式加租户过滤,缺失即拒(§3.1);
  * 2) 身份——引擎的"认证用户"从登录人快照注入,只在这层生效,结束必清,异步线程无权写(§3.2);
- * 3) 变量——进出都过 WorkflowVariablePolicy,只准标量;
+ * 3) 变量——进出都过 WorkflowVariablePolicy,只准标量与会签用的标量列表;
  * 4) 异常——引擎异常在本层翻成 BizException,Flowable 类型不外泄(§2 边界)。
  * 约束:不声明 @Transactional(约定 §3:事务边界只在 function service),不参与 HTTP/通知等外部调用;
  * 引擎与业务共用同一 DataSource 与事务管理器,本层的写入自动加入调用方事务(P0 已实证)。
@@ -98,11 +99,13 @@ public class WorkflowEngineGateway {
      * 部署一份流程定义:先过 BPMN 安全校验,再带租户部署。
      * 校验放在引擎之前是刻意的——BpmnParse 一旦被恶意 XML 走通,部署记录已经落库,来不及收回。
      * 一次部署只允许产出一个定义:模型的"当前版本指针"(P2)按单定义写回,多定义会让指针含糊。
+     * 引擎侧的失败走 supplyDeploy 回显原因:BPMN 的解析错误(XSD 子元素顺序、缺失引用之类)只有引擎
+     * 说得清,而听到报错的人正是写下这份 XML 的管理员,替他翻成「系统繁忙」等于把问题锁在门外。
      */
     public WorkflowDeployment deploy(String name, String bpmnXml) {
         String tenantId = WorkflowTenantIds.requireEngineTenant();
         String processKey = bpmnSecurityValidator.validate(bpmnXml);
-        return WorkflowEngineErrors.supply("部署流程定义", () -> {
+        return WorkflowEngineErrors.supplyDeploy("部署流程定义", () -> {
             Deployment deployment = repositoryService.createDeployment()
                     .name(name)
                     .addString("bpmn/" + processKey + RESOURCE_SUFFIX, bpmnXml)
@@ -141,8 +144,24 @@ public class WorkflowEngineGateway {
                     .name(title)
                     .variables(safeVariables)
                     .start());
-            return toRunningInstance(instance);
+            // 「网关判定后直接结束」这类定义一提交就跑完了:运行时记录同事务消失,
+            // 再按在途视图读活动节点,引擎抛对象不存在 → 整单被 400 回滚,历史里连一行都不留。
+            return instance.isEnded() ? toEndedInstance(instance.getId()) : toRunningInstance(instance);
         });
+    }
+
+    /** 发起即办结的实例视图:运行时已经没有它,结束时间与状态只能落历史表读 */
+    private WorkflowInstance toEndedInstance(String processInstanceId) {
+        var finished = historyService.createHistoricProcessInstanceQuery()
+                .processInstanceId(processInstanceId)
+                .singleResult();
+        if (finished == null) {
+            throw new IllegalStateException("流程实例发起后即结束但历史表查不到:" + processInstanceId);
+        }
+        return new WorkflowInstance(finished.getId(), finished.getProcessDefinitionId(),
+                finished.getProcessDefinitionKey(), finished.getBusinessKey(), finished.getName(),
+                finished.getStartUserId(), List.of(), WorkflowTimes.ofEngine(finished.getStartTime()),
+                WorkflowTimes.ofEngine(finished.getEndTime()), true);
     }
 
     /** 当前租户下某个流程标识的最新定义;不存在即视作不可发起(与按 key 启动的引擎报错同口径) */
@@ -186,12 +205,89 @@ public class WorkflowEngineGateway {
         }));
     }
 
-    /** 签收:把未指派的任务领到自己名下,候选角色内才允许 */
+    /** 签收:把未指派的任务领到自己名下,候选人员或候选角色内才允许(与办理权同一条口径) */
     public void claim(String taskId) {
         WorkflowTask task = requireHandlableTask(taskId);
         String operator = requireLoginUserId();
         WorkflowEngineErrors.run("签收任务", () ->
                 runAsUser(operator, () -> taskService.claim(task.id(), operator)));
+    }
+
+    /**
+     * 预测办理后的下一节点:用「当前流程变量+本次动作结果变量」求值分支条件向前推演(口径见
+     * WorkflowNextNodePredictor)。本层只补三件事:办理权校验、读流程现值变量、取 BpmnModel。
+     * 动作结果(如 approved)作为覆盖变量参与求值,不落库——预测不该改变流程任何东西。
+     */
+    public WorkflowNextNodes predictNextNodes(String taskId, Map<String, Object> actionVariables) {
+        WorkflowTask task = requireHandlableTask(taskId);
+        Map<String, Object> variables = new LinkedHashMap<>(WorkflowEngineErrors.supply("查询流程变量",
+                () -> runtimeService.getVariables(task.instanceId())));
+        variables.putAll(WorkflowVariablePolicy.sanitize(actionVariables));
+        BpmnModel model = WorkflowEngineErrors.supply("读取流程定义结构",
+                () -> repositoryService.getBpmnModel(task.definitionId()));
+        WorkflowNextNodes next = WorkflowEngineErrors.supply("预测下一节点",
+                () -> WorkflowNextNodePredictor.predict(model, task.taskDefinitionKey(), variables));
+        return withParallelContext(task, model, next);
+    }
+
+    /**
+     * 给预测结论补上并行会审的两个口径(见 WorkflowNextNodes)。
+     * parallelBranch 只读图:这个节点办完之后 token 会停在汇聚口等兄弟支线,所以它没有"退回到某节点"
+     * 可走,驳回在这里必须是整单语义——这个判断不能等到运行时再补,那时图上已经看不出支路边界。
+     * waitingReason 还要查在途待办:兄弟支线是否真的还没办,只有运行时知道;查完只剩自己就该干净地
+     * 进下一节点,不该再挂一句"请稍候"。
+     */
+    private WorkflowNextNodes withParallelContext(WorkflowTask task, BpmnModel model, WorkflowNextNodes next) {
+        if (next.blocked()) {
+            return next;
+        }
+        String join = WorkflowParallelJoin.joinAhead(model, task.taskDefinitionKey());
+        if (join == null) {
+            return next;
+        }
+        boolean siblingPending = findTasksOfInstance(task.instanceId()).stream()
+                .filter(other -> !other.id().equals(task.id()))
+                .anyMatch(other -> join.equals(WorkflowParallelJoin.joinAhead(model, other.taskDefinitionKey())));
+        return next.onParallelBranch(siblingPending
+                ? "还有并行的兄弟支线没办完:您提交后流程会停在汇聚口等待,直到同组支线全部办完才生成下一个节点。"
+                : null);
+    }
+
+    /**
+     * 整单驳回的引擎侧动作:实例连同所有在途支线一起终止,兄弟支线的待办随之消失。
+     * 与 withdraw 的差别只在权限与留痕——这里的调用方已经过办理权校验,不需要发起人身份;
+     * 台账由 function 层写 ACTION_REJECT,实例终态据此派生成 REJECTED(WorkflowInstanceService.terminalStatus)。
+     * 选 deleteProcessInstance 而不是把 token 移到结束事件:并行区间里有多个 token,移动任意一个
+     * 都等于替其余办理人做决定,而整单驳回的语义正是"这条路不再往下走"。
+     */
+    public void rejectWholeInstance(String processInstanceId, String reason) {
+        WorkflowInstance instance = requireRunningInstance(processInstanceId);
+        String operator = requireLoginUserId();
+        WorkflowEngineErrors.run("整单驳回", () -> runAsUser(operator,
+                () -> runtimeService.deleteProcessInstance(instance.id(),
+                        reason == null || reason.isBlank() ? "整单驳回" : reason)));
+    }
+
+    /**
+     * 指定节点办理:多个互斥分支同时满足、办理人已选定去向时,不赌网关的声明顺序,
+     * 用 changeActivityState 把执行流从当前节点直达目标(用户任务或结束事件)。
+     * 动作结果先写进流程变量(后续网关与会签条件仍要读它);办理人补齐与 complete 同口径,
+     * "办理即签收"的已办与轨迹口径不能在这里丢。台账仍由 function 层落,历史跳转痕迹可接受。
+     */
+    public void completeToNode(String taskId, String targetActivityId, Map<String, Object> variables) {
+        WorkflowTask task = requireHandlableTask(taskId);
+        Map<String, Object> safeVariables = WorkflowVariablePolicy.sanitize(variables);
+        String operator = requireLoginUserId();
+        WorkflowEngineErrors.run("指定节点办理", () -> runAsUser(operator, () -> {
+            if (task.assignee() == null) {
+                taskService.setAssignee(task.id(), operator);
+            }
+            runtimeService.setVariables(task.instanceId(), safeVariables);
+            runtimeService.createChangeActivityStateBuilder()
+                    .processInstanceId(task.instanceId())
+                    .moveActivityIdTo(task.taskDefinitionKey(), targetActivityId)
+                    .changeState();
+        }));
     }
 
     /**
@@ -357,8 +453,8 @@ public class WorkflowEngineGateway {
     }
 
     /**
-     * 当前用户的待办:办理人是自己,或未签收且命中自己的角色候选组。
-     * 两个条件写在同一个 or 里,分页与计数口径天然一致;
+     * 当前用户的待办:办理人是自己,或未签收且自己在抢签候选用户里,或命中自己的角色候选组。
+     * 几个条件写在同一个 or 里,分页与计数口径天然一致;
      * 角色候选组按 roleId 字符串匹配(方案 §3.1),停用角色不参与(登录人快照只收启用角色)。
      */
     public List<WorkflowTask> findTodo(int firstResult, int maxResults) {
@@ -608,16 +704,21 @@ public class WorkflowEngineGateway {
                 .toList());
     }
 
-    /** 待办查询条件:租户 + (办理人=我 or 候选角色命中我的角色) */
+    /** 待办查询条件:租户 + (办理人=我 or 抢签候选里有我 or 候选角色命中我的角色) */
     private TaskQuery todoQuery(String tenantId, String userId, List<String> roleIds) {
         var query = taskService.createTaskQuery().taskTenantId(tenantId);
         if (roleIds.isEmpty()) {
-            return query.taskAssignee(userId);
+            return query.or().taskAssignee(userId).taskCandidateUser(userId).endOr();
         }
-        return query.or().taskAssignee(userId).taskCandidateGroupIn(roleIds).endOr();
+        return query.or().taskAssignee(userId).taskCandidateUser(userId)
+                .taskCandidateGroupIn(roleIds).endOr();
     }
 
-    /** 办理权判定:自己是办理人;或未签收且命中候选角色。他人已签收的任务直接拒绝 */
+    /**
+     * 办理权判定:自己是办理人;或未签收且命中候选(抢签候选用户 / 候选角色)。
+     * 他人已签收的任务直接拒绝。候选用户与候选组同一条口径——flowable:candidateUsers 绑的人
+     * 若看不见也领不到,抢签节点就等于凭空少了一批办理人(待办查询里已经把他们列出来了)。
+     */
     private void requireHandlingRight(WorkflowTask task) {
         String userId = requireLoginUserId();
         if (userId.equals(task.assignee())) {
@@ -626,11 +727,14 @@ public class WorkflowEngineGateway {
         if (task.assignee() != null) {
             throw BizException.forbidden("任务已被他人签收或已转办,当前用户无权办理");
         }
+        if (task.candidateUsers().contains(userId)) {
+            return;
+        }
         List<String> roleIds = currentRoleIds();
         if (!roleIds.isEmpty() && task.candidateGroups().stream().anyMatch(roleIds::contains)) {
             return;
         }
-        throw BizException.forbidden("当前用户不在该任务的候选角色内");
+        throw BizException.forbidden("当前用户既不是该任务的办理人,也不在其候选人员或候选角色内");
     }
 
     /** 当前登录人 ID;引擎异步线程没有登录人,写动作在这一步就被拒(方案 §3.2) */

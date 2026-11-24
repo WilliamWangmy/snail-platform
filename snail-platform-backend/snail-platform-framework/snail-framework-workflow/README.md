@@ -162,6 +162,10 @@ BPMN 是可执行代码，发布权限等同代码部署权限。`BpmnSecurityVa
 - XML ≤ 2MB、元素 ≤ 200；硬化解析器禁 DOCTYPE、外部实体、XInclude；
 - 根元素必须是 BPMN `definitions`，且只允许一个 `process`；
 - 结构：恰好一个 `startEvent`、至少一个 `endEvent`、至少一个 `userTask`；
+- 并行网关成对使用：出线 ≥2 的是扇出、入线 ≥2 的是汇聚，同一个网关不许两者兼任（不支持嵌套并行）；
+  扇出的每条支路沿途每个节点只允许**一条无条件出线**，末端必须落在汇聚网关上——不允许支路分叉、带条件、
+  内嵌排他网关或直达结束事件。理由：并行会审的承诺是"同组全部办完才进下一步"，而支路一旦能自己走掉，
+  一支的驳回会把另一支的 token 永远晾在汇聚口，实测产出"实例在途、无待办、谁也办不动"的僵尸单；
 - 可执行元素白名单：
   `definitions, process, startEvent, endEvent, userTask, exclusiveGateway, parallelGateway,
   sequenceFlow, conditionExpression, incoming, outgoing`；

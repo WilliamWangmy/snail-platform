@@ -7,16 +7,18 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 import com.snail.platform.framework.core.exception.BizException;
 import java.math.BigDecimal;
 import java.time.LocalDate;
+import java.util.Arrays;
+import java.util.Collections;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import org.junit.jupiter.api.Test;
 
 /**
- * 职责:流程变量准入口径的离线单测——把"只收标量 + 上限"钉成可执行契约。
+ * 职责:流程变量准入口径的离线单测——把"只收标量与有界的标量列表 + 上限"钉成可执行契约。
  * 上游:WorkflowEngineGateway 的发起与办理入参;下游:WorkflowVariablePolicy。
  * 口径:流程变量会被序列化进引擎历史并跨版本、跨线程读取,平台已经踩过"Hutool 不序列化 record"的坑,
- * 所以对象型一律拒；断言点名变量键,拒绝才可能被自助排查。
+ * 所以对象型一律拒,唯一的列表口径是给会签名单用的;断言点名变量键,拒绝才可能被自助排查。
  */
 class WorkflowVariablePolicyTest {
 
@@ -45,14 +47,42 @@ class WorkflowVariablePolicyTest {
         assertEquals(Map.of(), WorkflowVariablePolicy.sanitize(Map.of()));
     }
 
-    /** 对象、集合、日期一律拒:它们会把流程历史与某个类结构绑死 */
+    /** 对象、映射、日期一律拒:它们会把流程历史与某个类结构绑死 */
     @Test
     void rejectsStructuredValues() {
-        assertRejected("list", List.of("a"));
         assertRejected("map", Map.of("k", "v"));
         assertRejected("date", LocalDate.of(2026, 10, 26));
         assertRejected("pojo", new Object());
         assertRejected("null", null);
+    }
+
+    /**
+     * 会签名单是唯一放行的列表口径:标量项逐个收下,返回的列表与副本都不可变。
+     * 引擎按 flowable:collection 逐项建会签实例,收下的是"一串人员 ID",不是对象图。
+     */
+    @Test
+    void acceptsScalarListForMultiInstance() {
+        Map<String, Object> sanitized = WorkflowVariablePolicy.sanitize(
+                Map.of("signers", List.of("1001", "1002")));
+
+        assertEquals(List.of("1001", "1002"), sanitized.get("signers"));
+        List<?> items = (List<?>) sanitized.get("signers");
+        assertThrows(UnsupportedOperationException.class, () -> items.add("1003"));
+    }
+
+    /** 列表只收标量项、不收空列表、不收超限与空项:嵌套结构与"塞整张单据"同样拒 */
+    @Test
+    void boundsTheScalarListEscapeHatch() {
+        assertRejected("nested", List.of(List.of("a")));
+        assertRejected("pojos", List.of(new Object()));
+        assertRejected("empty", List.of());
+        assertRejected("blankItem", Arrays.asList("1001", null));
+        assertRejected("tooLongItem", List.of("x".repeat(513)));
+
+        BizException error = assertThrows(BizException.class, () -> WorkflowVariablePolicy.sanitize(
+                Map.of("signers", Collections.nCopies(21, "1001"))));
+        assertTrue(error.getMessage().contains("最多 20 项"), error.getMessage());
+        assertTrue(error.getMessage().contains("signers"), error.getMessage());
     }
 
     /** 变量名形态与条数、字符串长度上限 */
