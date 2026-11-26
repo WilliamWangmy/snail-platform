@@ -18,6 +18,8 @@ snail:
         timeout-ms: 3000
         # 单 tick 外部查询总预算(DD-06)
         total-timeout-ms: 5000
+        # 并发查询线程数上限:常驻池大小,同时即对本 Prometheus 的最大并发(勿开到键数以上)
+        query-concurrency: 8
         # MetricKey → PromQL 映射;未映射键回退 builtin。聚合口径(sum/avg/max 跨实例),
         # 平台总览/曲线/告警 UI 零改动;exporter 指标名以部署版本为准,不匹配的键删行即回退
         queries:
@@ -30,7 +32,9 @@ snail:
           jvm.heap.used.mb: 'sum(jvm_memory_used_bytes{area="heap"})/1048576'
           jvm.nonheap.used.mb: 'sum(jvm_memory_used_bytes{area="nonheap"})/1048576'
           jvm.threads.live: 'sum(jvm_threads_live_threads)'
-          jvm.gc.pause.ms: 'sum(rate(jvm_gc_pause_seconds_sum[1m]))*1000'
+          # rate() 出来的已是 秒/秒,键单位是 ms/min → 乘 60000。旧写法 *1000 得到的是 ms/s,
+          # 恒为内置采集口径的 1/60,切到 prometheus 即失真(见 B8-02);比值型的 rt.avg 才是 *1000
+          jvm.gc.pause.ms: 'sum(rate(jvm_gc_pause_seconds_sum[1m]))*60000'
           # ── http ──
           http.server.qps: 'sum(rate(http_server_requests_seconds_count[1m]))'
           http.server.rt.avg.ms: 'sum(rate(http_server_requests_seconds_sum[1m]))/sum(rate(http_server_requests_seconds_count[1m]))*1000'
@@ -100,8 +104,9 @@ snail:
 
 # actuator 暴露 health + prometheus(Prometheus 方案 §2.2):本模块声明 starter、start 传递获得(DD-02);
 # /actuator/health 不进安全白名单,同样走 JWT;业务数据一律经 /monitor/**。
-# /actuator/prometheus 是 Prometheus 服务端抓取入口,已在安全白名单放行(生产建议独立
-# management.server.port + 内网安全组收敛暴露面,见 docs/方案_Prometheus监控接入.md §2.3)。
+# /actuator/prometheus 由 MetricsScrapeFilter 把门(B10-01):来源须落在 snail.security.metrics.allowed-cidrs
+# 且带 snail.security.metrics 的 Basic 凭证,任一不满足即 401——账号口令留空等于该端点关闭,不再是匿名可拉。
+# 抓取端配置写法见 snail.security.metrics;独立 management.server.port + 内网安全组是叠加项,不是替代项。
 management:
   endpoints:
     web:

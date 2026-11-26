@@ -18,7 +18,8 @@ import org.springframework.stereotype.Component;
  * 职责:应用日志文件注册表——枚举活跃文件与 gz 滚动文件,fileId=文件名的白名单唯一入口。
  * 上游:FileLogSource(检索前先过注册表);下游:AppLogService(files 端点)。
  * 口径:只接受本注册表枚举出的 fileId;任何含 / \ .. 的入参直接 400「日志文件不存在」;
- * 目录不存在/不可读返回空列表不报错(dev 首启可能还没有日志);按 mtime 降序最多 200 条。
+ * 目录不存在/不可读返回空列表不报错(dev 首启可能还没有日志);按 mtime 降序最多 200 条;
+ * files 端点每次实扫,resolve 的白名单走 5s 目录快照、miss 再强扫一次(B9-05)。
  */
 @Component
 public class LogFileRegistry {
@@ -29,10 +30,22 @@ public class LogFileRegistry {
     /** 枚举上限 */
     private static final int MAX_FILES = 200;
 
+    /** 目录快照缓存 TTL(毫秒):tail 轮询每次都全目录 list+stat 是纯浪费,白名单判定吃缓存即可(B9-05) */
+    private static final long SNAPSHOT_TTL_MS = 5_000;
+
     private final MonitorProperties properties;
+
+    /** 目录文件名的短 TTL 快照;volatile 单次赋值,并发重建互不破坏(重建结果同构) */
+    private volatile Snapshot snapshot;
 
     public LogFileRegistry(MonitorProperties properties) {
         this.properties = properties;
+    }
+
+    /**
+     * 目录快照:dir 参与失效判定(配置里换日志目录即视为快照失效),names 是白名单文件名集合。
+     */
+    private record Snapshot(Path dir, long takenAtMillis, List<String> names) {
     }
 
     /**
@@ -91,10 +104,29 @@ public class LogFileRegistry {
                 || fileId.contains("..")) {
             throw BizException.badRequest("日志文件不存在");
         }
-        if (files().stream().noneMatch(f -> f.fileId().equals(fileId))) {
+        // 缓存未命中再强制扫一次:TTL 内刚滚动出的新文件照样可解析,负例仍走全目录扫描(与改前等价)
+        if (!cachedNames().contains(fileId) && !refreshNames().contains(fileId)) {
             throw BizException.badRequest("日志文件不存在");
         }
         return dir().resolve(fileId);
+    }
+
+    /** 快照未过期即返回文件名集合,过期才重建 */
+    private List<String> cachedNames() {
+        Path dir = dir();
+        Snapshot current = snapshot;
+        if (current != null && current.dir().equals(dir)
+                && System.currentTimeMillis() - current.takenAtMillis() < SNAPSHOT_TTL_MS) {
+            return current.names();
+        }
+        return refreshNames();
+    }
+
+    /** 全目录扫一次并把结果写回快照 */
+    private List<String> refreshNames() {
+        List<String> names = files().stream().map(LogFile::fileId).toList();
+        snapshot = new Snapshot(dir(), System.currentTimeMillis(), names);
+        return names;
     }
 
     /** 是否活跃文件或滚动 gz 文件 */

@@ -17,7 +17,8 @@ import org.springframework.stereotype.Component;
  * 四项健康探测,总览健康芯片与采集器的 db.up/valkey.up 键共用。
  * 上游:OverviewService(健康芯片)、MetricCollector(up 键);下游:JDBC/Redis 连接。
  * 口径:每项探测自带超时(db 用连接校验超时、valkey/agent 用命令/请求超时),失败返回 down 而不抛——
- * 探活失败是结果不是故障;agent 未配置返回 skip。
+ * 探活失败是结果不是故障;未装配(无 DataSource/Redis 工厂)与 agent 未配置一律返回 skip:
+ * "没配"不是"坏了",产 0 会直接命中内置 critical 规则 4/5 造出假故障(B8-08)。
  */
 @Component
 public class HealthProbe {
@@ -55,11 +56,11 @@ public class HealthProbe {
         }
     }
 
-    /** 数据库探活:借连接做 isValid 校验;失败即 down */
+    /** 数据库探活:借连接做 isValid 校验;失败即 down;容器里没有 DataSource 时 skip(不产样本) */
     public ProbeResult probeDb() {
         DataSource ds = dataSource.getIfAvailable();
         if (ds == null) {
-            return ProbeResult.down(null);
+            return ProbeResult.skip();
         }
         long start = System.nanoTime();
         try (var conn = ds.getConnection()) {
@@ -71,11 +72,11 @@ public class HealthProbe {
         }
     }
 
-    /** Valkey 探活:PING;失败即 down */
+    /** Valkey 探活:PING;失败即 down;连接工厂未装配时 skip(与 db 同口径,不产样本) */
     public ProbeResult probeValkey() {
         RedisConnectionFactory factory = redisConnectionFactory.getIfAvailable();
         if (factory == null) {
-            return ProbeResult.down(null);
+            return ProbeResult.skip();
         }
         long start = System.nanoTime();
         try (var conn = factory.getConnection()) {

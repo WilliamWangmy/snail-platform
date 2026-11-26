@@ -5,15 +5,26 @@ import com.snail.platform.function.monitor.metric.entity.SysMonitorMetric;
 import java.time.LocalDateTime;
 import java.util.List;
 import org.apache.ibatis.annotations.Delete;
+import org.apache.ibatis.annotations.Insert;
 import org.apache.ibatis.annotations.Param;
 import org.apache.ibatis.annotations.Select;
 
 /**
- * 职责:sys_monitor_metric 数据访问——写入只有采样落库(增)与清理任务分批删(DD-19,绑定参数 LIMIT),
+ * 职责:sys_monitor_metric 数据访问——写入只有采样落库(增,单语句多值)与清理任务分批删(DD-19,绑定参数 LIMIT),
  * 查询侧按 metric + sample_time 聚合。本表在租户拦截器豁免清单,SQL 不受租户改写影响。
  * 上游:MybatisPlusConfig 的 @MapperScan;下游:MetricSampler(写)、MetricService(聚合读)、MonitorCleanupJob(删)。
  */
 public interface SysMonitorMetricMapper extends BaseMapper<SysMonitorMetric> {
+
+    /**
+     * 一个 tick 的采样批量落库(B8-05):单语句多值,25 键从 25 个事务压到 1 个。
+     * 调用方须保证 rows 非空——空集合会拼出非法 SQL。
+     */
+    @Insert("<script>INSERT INTO sys_monitor_metric (instance, metric, value, sample_time) VALUES "
+            + "<foreach collection=\"rows\" item=\"r\" separator=\",\">"
+            + "(#{r.instance}, #{r.metric}, #{r.value}, #{r.sampleTime})"
+            + "</foreach></script>")
+    int insertBatch(@Param("rows") List<SysMonitorMetric> rows);
 
     /**
      * 时间桶平均聚合(history 端点):FLOOR(epoch 秒 / step) 为桶,t = bucket * 1000 还原 epochMs。

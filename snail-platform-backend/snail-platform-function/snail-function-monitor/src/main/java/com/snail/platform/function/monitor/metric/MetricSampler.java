@@ -7,7 +7,9 @@ import com.snail.platform.function.monitor.db.slow.SlowSqlCollector;
 import com.snail.platform.function.monitor.metric.entity.SysMonitorMetric;
 import com.snail.platform.function.monitor.metric.mapper.SysMonitorMetricMapper;
 import java.time.LocalDateTime;
+import java.util.ArrayList;
 import java.util.LinkedHashMap;
+import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import org.slf4j.Logger;
@@ -17,12 +19,12 @@ import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Component;
 
 /**
- * 职责:采样调度器——每 tick 按"外部映射键 + 内置兜底"合并取值(MDD-06),写环形缓冲、逐条落库,
+ * 职责:采样调度器——每 tick 按"外部映射键 + 内置兜底"合并取值(MDD-06),写环形缓冲、一次批量落库,
  * 发布 MetricTickEvent 驱动评估与状态刷新(DD-05)。
  * 上游:@Scheduled 调度;下游:MetricRingBuffer、SysMonitorMetricMapper、事件监听方(AlertEvaluator、
  * DataSourceStatusService)。
  * 口径:首行总闸短路(DD-01);落库失败 log.error 后继续不重试(DD-09);整体 try-catch 防 tick 停摆(§2.4);
- * 外部源部分失败置 degraded=true。
+ * 外部源部分失败置 degraded=true;metricsSource 以实际取回数判定,外部全失败即标 builtin(B8-06)。
  */
 @Component
 public class MetricSampler {
@@ -46,7 +48,7 @@ public class MetricSampler {
     public record TickSnapshot(
             /** tick epoch 毫秒 */
             long tickEpochMs,
-            /** 本响应主要来源 */
+            /** 本 tick 实际来源:外部取回 0 个键即 builtin */
             String metricsSource,
             /** 外部源部分失败已回退内置 */
             boolean degraded) {
@@ -99,6 +101,7 @@ public class MetricSampler {
                     && external != null && !promQueries.isEmpty();
             Map<String, Double> values = new LinkedHashMap<>();
             boolean degraded = false;
+            int promFetched = 0;
             if (usePrometheus) {
                 // 映射键 ∩ 合法键:未登记的 PromQL 配置不参与采样
                 Set<String> promKeys = new java.util.LinkedHashSet<>();
@@ -107,6 +110,7 @@ public class MetricSampler {
                 if (!promKeys.isEmpty()) {
                     Map<String, Double> externalValues = external.fetch(promKeys);
                     values.putAll(externalValues);
+                    promFetched = externalValues.size();
                     degraded = externalValues.size() < promKeys.size();
                 }
             }
@@ -118,8 +122,8 @@ public class MetricSampler {
             }
             ringBuffer.append(values, now);
             persist(values);
-            String sourceName = usePrometheus && !properties.getMetrics().getPrometheus().getQueries().isEmpty()
-                    ? "prometheus" : "builtin";
+            // 来源以实际取回数判定:配置写 prometheus 但一个键都没取回时数据 100% 来自内置,标 prometheus 会让面板说谎(B8-06)
+            String sourceName = promFetched > 0 ? "prometheus" : "builtin";
             lastTick = new TickSnapshot(now, sourceName, degraded);
             publisher.publishEvent(new MetricTickEvent(now, values, degraded));
         } catch (Exception e) {
@@ -128,20 +132,26 @@ public class MetricSampler {
         }
     }
 
-    /** 逐条落库(最多 25 行/分钟,DD-09);失败 log.error 后继续,不影响缓冲与端点 */
+    /** 一个 tick 一次多值 insert(B8-05,最多 25 行/分钟);失败 log.error 后继续,不影响缓冲与端点 */
     private void persist(Map<String, Double> values) {
+        if (values.isEmpty()) {
+            return;
+        }
         LocalDateTime sampleTime = LocalDateTime.now().withNano(0);
+        List<SysMonitorMetric> rows = new ArrayList<>(values.size());
         values.forEach((metric, value) -> {
-            try {
-                SysMonitorMetric row = new SysMonitorMetric();
-                row.setInstance("default");
-                row.setMetric(metric);
-                row.setValue(value);
-                row.setSampleTime(sampleTime);
-                mapper.insert(row);
-            } catch (Exception e) {
-                log.error("monitor 指标落库失败(metric={}): {}", metric, e.getMessage());
-            }
+            SysMonitorMetric row = new SysMonitorMetric();
+            row.setInstance("default");
+            row.setMetric(metric);
+            row.setValue(value);
+            row.setSampleTime(sampleTime);
+            rows.add(row);
         });
+        try {
+            mapper.insertBatch(rows);
+        } catch (Exception e) {
+            // 整批一次失败即一条日志:一行一条会把「库不可用」放大成 25 条同因告警(B8-05)
+            log.error("monitor 指标批量落库失败({} 行): {}", rows.size(), e.getMessage());
+        }
     }
 }

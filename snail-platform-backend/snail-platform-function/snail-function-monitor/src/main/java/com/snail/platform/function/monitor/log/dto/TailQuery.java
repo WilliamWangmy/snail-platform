@@ -21,6 +21,8 @@ public record TailQuery(
         Integer limit) {
 
     public TailQuery {
-        limit = limit == null ? 200 : limit;
+        // clamp 而不是抛异常:日志面板的读放大保护不该让前端弹红,超限就当"我要最多"截到上界。
+        // 这两个字段挂在 @RequestParam 上逐个构造,类上的 @Valid 对它们不生效,构造器是唯一收口(B9-06)。
+        limit = limit == null ? 200 : Math.min(Math.max(limit, 1), 500);
     }
 }

@@ -9,7 +9,7 @@
       >
         <div
           class="health-ico"
-          :style="{ background: h.ok ? 'rgba(var(--app-success-rgb), .12)' : 'rgba(var(--app-danger-rgb), .12)', color: h.ok ? 'var(--app-success)' : 'var(--app-danger)' }"
+          :style="h.iconStyle"
         >
           <svg
             viewBox="0 0 24 24"
@@ -24,8 +24,8 @@
             {{ h.val }}
             <span
               class="chip"
-              :class="h.ok ? 'chip-success' : 'chip-danger'"
-            >{{ h.ok ? 'UP' : 'DOWN' }}</span>
+              :class="h.chipClass"
+            >{{ h.chipText }}</span>
           </div>
         </div>
         <div class="health-lat">{{ h.lat }}</div>
@@ -515,10 +515,16 @@ const HEALTH_META: { key: string; name: string; icon: string }[] = [
 const healthCards = computed(() =>
   HEALTH_META.map((meta) => {
     const item = summary.value?.health?.[meta.key];
-    const ok = item?.status === 'up';
+    // 三态收口:后端未装配/未配置返回 skip(B8-08),画成红色 DOWN 等于把「没配」报成「坏了」
+    const state: 'up' | 'skip' | 'down' =
+      item?.status === 'up' ? 'up' : item?.status === 'skip' ? 'skip' : 'down';
+    const ok = state === 'up';
     let val = '—';
     if (item) {
-      if (meta.key === 'disk') {
+      if (state === 'skip') {
+        // 判定结果交给 chip 说明,值位留空——「未配置」写两遍只是占位
+        val = '—';
+      } else if (meta.key === 'disk') {
         const usage = summary.value?.metrics?.['disk.usage.percent'];
         val = usage === undefined || usage === null ? (ok ? '正常' : 'DOWN') : `${Math.round(usage)}% 已用`;
       } else {
@@ -526,7 +532,20 @@ const healthCards = computed(() =>
       }
     }
     const lat = item?.latencyMs !== undefined && item?.latencyMs !== null ? `${item.latencyMs}ms` : '—';
-    return { name: meta.name, icon: meta.icon, ok, val, lat };
+    return {
+      name: meta.name,
+      icon: meta.icon,
+      state,
+      val,
+      lat,
+      iconStyle: state === 'up'
+        ? { background: 'rgba(var(--app-success-rgb), .12)', color: 'var(--app-success)' }
+        : state === 'skip'
+            ? { background: 'var(--app-soft-2)', color: 'var(--app-muted)' }
+            : { background: 'rgba(var(--app-danger-rgb), .12)', color: 'var(--app-danger)' },
+      chipClass: state === 'up' ? 'chip-success' : state === 'skip' ? 'chip-muted' : 'chip-danger',
+      chipText: state === 'up' ? 'UP' : state === 'skip' ? '未配置' : 'DOWN',
+    };
   }),
 );
 

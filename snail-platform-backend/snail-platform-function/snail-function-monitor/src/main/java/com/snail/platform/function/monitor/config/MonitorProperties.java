@@ -76,6 +76,9 @@ public class MonitorProperties {
         /** 单 tick 外部查询总预算(ms)(DD-06) */
         private long totalTimeoutMs = 5000;
 
+        /** 并发查询线程数上限:常驻池大小,同时即对 Prometheus 侧的最大并发 */
+        private int queryConcurrency = 8;
+
         /** MetricKey → PromQL 映射;未映射键回退 builtin */
         private Map<String, String> queries = new LinkedHashMap<>();
     }

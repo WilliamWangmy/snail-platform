@@ -17,6 +17,7 @@ import java.util.HashMap;
 import java.util.LinkedHashMap;
 import java.util.Map;
 import java.util.Set;
+import java.util.function.Supplier;
 import javax.sql.DataSource;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -30,7 +31,7 @@ import org.springframework.stereotype.Component;
  * 职责:内置指标采集器——按"请求的键组"逐组取值(MXBean/Micrometer/Hikari/慢 SQL/服务端探针/探活/Redis/登录统计),
  * 只算请求的键,任何单键异常 log.warn 后跳过该键(不产样本),整组异常不影响其他组(DD-06)。
  * 上游:BuiltinMetricSource(采样器经它统一内置来源);下游:环形缓冲与采样落库。
- * 口径:cpu/heap/qps 等差分键首次只记基线不产样本;db.up/valkey.up 是唯一"失败产 0"的键;
+ * 口径:cpu/heap/qps 等差分键首次只记基线不产样本;db.up/valkey.up 失败产 0、探测被 skip(组件未装配)不产样本;
  * db.mysql.* 依赖服务端探针快照,available=false 时不产样本。
  */
 @Component
@@ -274,22 +275,31 @@ public class MetricCollector {
         }
     }
 
-    // ---------- 探活:db.up/valkey.up(唯一失败产 0 的键) ----------
+    // ---------- 探活:db.up/valkey.up(失败产 0,未装配不产样本) ----------
 
+    /**
+     * up 键的三态映射:up→1、down→0、skip→整键缺席(B8-08)。
+     * 0 会让内置 critical 规则 4/5 认定组件坏了,而 skip 的语义是"这里根本没装",
+     * 把没配写成坏了等于自造故障告警;缺键由历史侧自然表达,总览健康芯片另有 skip 文案。
+     */
     private void collectUp(Set<String> keys, Map<String, Double> out) {
         if (keys.contains(MetricKey.DB_UP.key())) {
-            try {
-                out.put(MetricKey.DB_UP.key(), "up".equals(healthProbe.probeDb().status()) ? 1.0 : 0.0);
-            } catch (Exception e) {
-                out.put(MetricKey.DB_UP.key(), 0.0);
-            }
+            putUp(out, MetricKey.DB_UP.key(), () -> healthProbe.probeDb());
         }
         if (keys.contains(MetricKey.VALKEY_UP.key())) {
-            try {
-                out.put(MetricKey.VALKEY_UP.key(), "up".equals(healthProbe.probeValkey().status()) ? 1.0 : 0.0);
-            } catch (Exception e) {
-                out.put(MetricKey.VALKEY_UP.key(), 0.0);
+            putUp(out, MetricKey.VALKEY_UP.key(), () -> healthProbe.probeValkey());
+        }
+    }
+
+    private void putUp(Map<String, Double> out, String key, Supplier<HealthProbe.ProbeResult> probe) {
+        try {
+            HealthProbe.ProbeResult result = probe.get();
+            if ("skip".equals(result.status())) {
+                return;
             }
+            out.put(key, "up".equals(result.status()) ? 1.0 : 0.0);
+        } catch (Exception e) {
+            out.put(key, 0.0);
         }
     }
 

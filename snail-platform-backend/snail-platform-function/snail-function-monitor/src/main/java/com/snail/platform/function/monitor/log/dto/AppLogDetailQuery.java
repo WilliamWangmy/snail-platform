@@ -25,6 +25,7 @@ public record AppLogDetailQuery(
         Integer context) {
 
     public AppLogDetailQuery {
-        context = context == null ? 50 : context;
+        // 与 TailQuery.limit 同一条口径:@Valid 挂在逐个 @RequestParam 上不生效,读放大保护只能在构造处收口
+        context = context == null ? 50 : Math.min(Math.max(context, 1), 200);
     }
 }
