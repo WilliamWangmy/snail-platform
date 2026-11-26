@@ -99,7 +99,8 @@ class BpmnSecurityValidatorTest {
                 <sequenceFlow id="f1" sourceRef="start" targetRef="a"/>
                 <sequenceFlow id="f2" sourceRef="start" targetRef="b"/>
                 <sequenceFlow id="f3" sourceRef="a" targetRef="end"/>
-                <sequenceFlow id="f4" sourceRef="b" targetRef="end"/>""", "隐式并行");
+                <sequenceFlow id="f4" sourceRef="b" targetRef="end"/>
+                <endEvent id="end"/>""", "隐式并行");
     }
 
     /**
@@ -345,7 +346,7 @@ class BpmnSecurityValidatorTest {
                                                     flowable:elementVariable="assignee">
                     <completionCondition xsi:type="tFormalExpression">java.lang.Runtime.getRuntime()</completionCondition>
                   </multiInstanceLoopCharacteristics>
-                </userTask>""", "条件表达式必须形如");
+                </userTask>""", "条件表达式必须整体形如");
         assertRejected("""
                 <userTask id="approve" name="会签" flowable:assignee="${assignee}">
                   <multiInstanceLoopCharacteristics isSequential="true"
@@ -420,15 +421,72 @@ class BpmnSecurityValidatorTest {
         assertRejected("""
                 <sequenceFlow id="f2" sourceRef="start" targetRef="approve">
                   <conditionExpression xsi:type="tFormalExpression">execution.getProcessEngineConfiguration()</conditionExpression>
-                </sequenceFlow>""", "条件表达式必须形如");
+                </sequenceFlow>""", "条件表达式必须整体形如");
         assertRejected("""
                 <sequenceFlow id="f2" sourceRef="start" targetRef="approve">
                   <conditionExpression xsi:type="tFormalExpression">java.lang.Runtime.getRuntime()</conditionExpression>
-                </sequenceFlow>""", "条件表达式必须形如");
+                </sequenceFlow>""", "条件表达式必须整体形如");
         assertRejected("""
                 <sequenceFlow id="f2" sourceRef="start" targetRef="approve">
                   <conditionExpression xsi:type="tFormalExpression">${execution.getVariable('x')}</conditionExpression>
                 </sequenceFlow>""", "表达式");
+    }
+
+    /**
+     * `#{...}` 是 deferred expression:求值后还要再走一次 EL,能拿到 bean 与任意方法,
+     * 而字符白名单只裁 `${...}` 内部、从不识别 `#`——整段裸着穿过去(B4-01)。
+     * 属性面与条件面都要收口:属性值直接落 flowable:assignee 一类,条件文本是 JUEL 裸求值入口。
+     */
+    @Test
+    void rejectsHashUelEverywhere() {
+        assertRejected("<userTask id=\"u2\" flowable:assignee=\"#{execution.getProcessEngine()}\"/>",
+                "不允许 #{} 形态");
+        assertRejected("<userTask id=\"u2\" flowable:candidateGroups=\"#{a.b}\"/>", "不允许 #{} 形态");
+        assertRejected("<userTask id=\"u2\" flowable:candidateUsers=\"#{a.b}\"/>", "不允许 #{} 形态");
+        assertRejected("""
+                <userTask id="approve" name="会签" flowable:assignee="${assignee}">
+                  <multiInstanceLoopCharacteristics isSequential="true"
+                                                    flowable:collection="#{assigneeList}"
+                                                    flowable:elementVariable="assignee"/>
+                </userTask>""", "不允许 #{} 形态");
+        // 首尾都合规的拼接绕过:${1} 与 #{evil} 各在一副括号里,只看 startsWith/endsWith 会双双放行;
+        // 实际先被 #{} 硬拒截住,所以钉这条文案
+        assertRejected("""
+                <sequenceFlow id="f2" sourceRef="start" targetRef="approve">
+                  <conditionExpression xsi:type="tFormalExpression"><![CDATA[${1}#{evil}]]></conditionExpression>
+                </sequenceFlow>""", "不允许 #{} 形态");
+        assertRejected("""
+                <sequenceFlow id="f2" sourceRef="start" targetRef="approve">
+                  <conditionExpression xsi:type="tFormalExpression"><![CDATA[${x}${y}]]></conditionExpression>
+                </sequenceFlow>""", "条件表达式必须整体形如");
+        assertRejected("""
+                <userTask id="approve" name="会签" flowable:assignee="${assignee}">
+                  <multiInstanceLoopCharacteristics isSequential="true"
+                                                    flowable:collection="assigneeList"
+                                                    flowable:elementVariable="assignee">
+                    <completionCondition xsi:type="tFormalExpression"><![CDATA[#{nrOfCompletedInstances > 1}]]></completionCondition>
+                  </multiInstanceLoopCharacteristics>
+                </userTask>""", "不允许 #{} 形态");
+        // 非条件类元素文本(如 documentation)里的 #{} 也要拦:它不进条件分支,只靠属性/文本扫描兜底
+        assertRejected("<userTask id=\"approve\" name=\"审批\"/>"
+                + "<documentation>#{runtime.exec}</documentation>", "不允许 #{} 形态");
+    }
+
+    /** 收紧不能过界:面板里真实会出现的标量读法必须照常放行,否则发布链路自己先断 */
+    @Test
+    void stillAcceptsScalarReadingAfterHashClosure() {
+        assertEquals("p", validator.validate(wrap("p", """
+                <startEvent id="start"/>
+                <sequenceFlow id="f1" sourceRef="start" targetRef="approve"/>
+                <userTask id="approve" name="审批" flowable:assignee="${approver}"
+                          flowable:candidateUsers="${owner},${backup}"/>
+                <sequenceFlow id="f2" sourceRef="approve" targetRef="gw"/>
+                <exclusiveGateway id="gw"/>
+                <sequenceFlow id="f3" sourceRef="gw" targetRef="end">
+                  <conditionExpression xsi:type="tFormalExpression"><![CDATA[${!approved}]]></conditionExpression>
+                </sequenceFlow>
+                <sequenceFlow id="f4" sourceRef="gw" targetRef="end"/>
+                <endEvent id="end"/>""")));
     }
 
     /** 求值语言切换属性会架空字符白名单:expressionLanguage/typeLanguage 一律拒绝 */

@@ -221,7 +221,7 @@ class WorkflowNextNodePredictorTest {
         WorkflowNextNodes approved = predict(process, "t1", Map.of("approved", true));
 
         assertFalse(approved.blocked());
-        assertFalse("同时生成的两条线不构成二选一", approved.requireSelect());
+        assertFalse(approved.requireSelect(), "同时生成的两条线不构成二选一");
         assertEquals(List.of("b", "c"), approved.nodes().stream().map(WorkflowNextNode::activityId).toList());
 
         WorkflowNextNodes rejected = predict(process, "t1", Map.of("approved", false));

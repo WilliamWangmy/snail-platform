@@ -67,7 +67,7 @@ class WorkflowVariablePolicyTest {
 
         assertEquals(List.of("1001", "1002"), sanitized.get("signers"));
         List<?> items = (List<?>) sanitized.get("signers");
-        assertThrows(UnsupportedOperationException.class, () -> items.add("1003"));
+        assertThrows(UnsupportedOperationException.class, items::clear);
     }
 
     /** 列表只收标量项、不收空列表、不收超限与空项:嵌套结构与"塞整张单据"同样拒 */
