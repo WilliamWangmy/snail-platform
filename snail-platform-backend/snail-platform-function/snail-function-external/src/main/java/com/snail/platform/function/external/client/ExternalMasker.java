@@ -1,5 +1,6 @@
 package com.snail.platform.function.external.client;
 
+import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
 /**
@@ -13,8 +14,14 @@ public final class ExternalMasker {
     /** 邮箱形态:本地部分只留首字符 */
     private static final Pattern EMAIL = Pattern.compile("^(.).*(@.+)$");
 
-    /** 手机号形态:大陆 11 位为主,前三后四保留 */
-    private static final Pattern PHONE = Pattern.compile("^(\\d{3})\\d*(\\d{4})$");
+    /**
+     * 手机号形态:归一化后只认大陆 11 位(前三 + 中间四位 + 后四)。
+     * 不用 `(\d{3})\d*(\d{4})`——那副 \d* 允许空转,7 位短串会切成 "138****0000",中间一位没盖住。
+     */
+    private static final Pattern PHONE = Pattern.compile("(\\d{3})\\d{4}(\\d{4})");
+
+    /** 形态不匹配时的整串替换值:短串、带杂质、非号码文本一律不留可辨识片段 */
+    private static final String MASK = "****";
 
     private ExternalMasker() {
     }
@@ -27,12 +34,23 @@ public final class ExternalMasker {
         return EMAIL.matcher(address.trim()).replaceAll("$1***$2");
     }
 
-    /** 手机号打码:138****1234;位数不足 7 的短串整串打码,不留可辨识片段 */
+    /**
+     * 手机号打码:138****1111。
+     * 先归一再判形态:剥分隔符与 +86/0086 国家码,否则 "+86 138-0000-1111" 落到不匹配分支、
+     * 或带着前缀错切前三位。归一后仍不是号码形态(位数不足、含字母、空号段)整串替换,
+     * 旧写法在这里 return 入参原文,等于把未打码的手机号写进流水(见 B7-01)。
+     */
     public static String maskPhone(String phone) {
         if (phone == null || phone.isBlank()) {
             return phone;
         }
-        String trimmed = phone.trim();
-        return PHONE.matcher(trimmed).replaceAll("$1****$2");
+        String digits = phone.trim().replaceAll("[\\s()\\-.]", "");
+        if (digits.startsWith("0086")) {
+            digits = digits.substring(4);
+        } else if (digits.startsWith("+86")) {
+            digits = digits.substring(3);
+        }
+        Matcher matcher = PHONE.matcher(digits);
+        return matcher.matches() ? matcher.replaceFirst("$1****$2") : MASK;
     }
 }

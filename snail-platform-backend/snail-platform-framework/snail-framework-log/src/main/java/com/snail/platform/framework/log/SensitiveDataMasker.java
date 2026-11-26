@@ -21,6 +21,14 @@ public final class SensitiveDataMasker {
             "captchaCode");
 
     /**
+     * 键名是否命中敏感名单:供 OperLogAspect 判裸形参(方法参数名叫 password 的 String 实参)。
+     * 裸值不在 JSON 里,SENSITIVE_PAIR 的键值形态吃不到它,只能按名字判(见 B2-05)。
+     */
+    public static boolean isSensitiveKey(String name) {
+        return name != null && SENSITIVE_KEYS.stream().anyMatch(key -> key.equalsIgnoreCase(name));
+    }
+
+    /**
      * 由名单一次性拼出的替换正则:捕获 "键" 与冒号,吃掉紧随其后的字符串值。
      * 值部分用转义感知形态 (?:[^"\\]|\\.)*——先吃普通字符与转义对,遇到真正的收尾引号才停,
      * 保证 "password":"ab\"cd" 这类含转义引号的值被整体替换,不残留后半段明文。

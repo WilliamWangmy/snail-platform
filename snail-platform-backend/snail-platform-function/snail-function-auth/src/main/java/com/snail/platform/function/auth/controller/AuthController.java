@@ -1,10 +1,10 @@
 package com.snail.platform.function.auth.controller;
 
-import cn.hutool.extra.servlet.JakartaServletUtil;
 import com.snail.platform.framework.core.context.LoginUser;
 import com.snail.platform.framework.core.context.LoginUserContextHolder;
 import com.snail.platform.framework.core.exception.BizException;
 import com.snail.platform.framework.core.response.R;
+import com.snail.platform.framework.core.web.ClientIpResolver;
 import com.snail.platform.framework.security.authority.UserAuthorityProvider;
 import com.snail.platform.function.auth.dto.CaptchaVO;
 import com.snail.platform.function.auth.dto.LoginRequest;
@@ -47,18 +47,22 @@ public class AuthController {
     /** 权限码端口,与认证过滤器同源同缓存 */
     private final UserAuthorityProvider authorityProvider;
 
+    /** 客户端 IP 单点:验证码按 IP 限流,口径必须与登录链一致(B1-03) */
+    private final ClientIpResolver clientIp;
+
     public AuthController(CaptchaService captchaService, AuthService authService,
-                          UserAuthorityProvider authorityProvider) {
+                          UserAuthorityProvider authorityProvider, ClientIpResolver clientIp) {
         this.captchaService = captchaService;
         this.authService = authService;
         this.authorityProvider = authorityProvider;
+        this.clientIp = clientIp;
     }
 
     @PreAuthorize("permitAll()")
     @Operation(summary = "获取图形验证码")
     @GetMapping("/captcha")
     public R<CaptchaVO> captcha(HttpServletRequest http) {
-        return R.ok(captchaService.generate(JakartaServletUtil.getClientIP(http)));
+        return R.ok(captchaService.generate(clientIp.resolve(http)));
     }
 
     @PreAuthorize("permitAll()")

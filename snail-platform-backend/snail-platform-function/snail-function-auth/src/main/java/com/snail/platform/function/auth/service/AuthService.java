@@ -2,7 +2,6 @@ package com.snail.platform.function.auth.service;
 
 import cn.hutool.core.util.StrUtil;
 import cn.hutool.crypto.digest.BCrypt;
-import cn.hutool.extra.servlet.JakartaServletUtil;
 import cn.hutool.http.useragent.UserAgent;
 import cn.hutool.http.useragent.UserAgentUtil;
 import com.baomidou.mybatisplus.core.toolkit.Wrappers;
@@ -10,6 +9,7 @@ import com.snail.platform.framework.core.context.LoginUser;
 import com.snail.platform.framework.core.context.LoginUserContextHolder;
 import com.snail.platform.framework.core.context.TenantContextHolder;
 import com.snail.platform.framework.core.exception.BizException;
+import com.snail.platform.framework.core.web.ClientIpResolver;
 import com.snail.platform.framework.security.token.JwtTokenService;
 import com.snail.platform.framework.security.token.SnailPrincipal;
 import com.snail.platform.framework.redis.SnailRateGuard;
@@ -65,7 +65,8 @@ import org.springframework.transaction.annotation.Transactional;
  * 计数口径:失败按类型分流(LoginRejects)——只有凭证失败累加 IP+登录名锁定,
  * 验证码失败由 CaptchaService 按 IP 自计,租户/账号停用属运营状态不计数;
  * 锁定分支自身不再累加:计数已过阈值,继续累加没有意义,窗口仍从首次失败起算。
- * 来源 IP 取 Hutool getClientIP(信任转发头),代理层必须负责归一化,否则计数可被伪造头绕开。
+ * 来源 IP 一律过 ClientIpResolver(B1-03):只有直连对端命中可信代理网段才读转发头,
+ * 否则取 remoteAddr——锁定与限流按 IP 分桶,信任裸头等于让请求自己挑桶。
  */
 @Service
 public class AuthService {
@@ -89,6 +90,12 @@ public class AuthService {
 
     /** 手机号形态闸:11 位大陆手机号,不匹配直接拒绝,不进查询不进限流计数 */
     private static final Pattern PHONE_PATTERN = Pattern.compile("^1\\d{10}$");
+
+    /**
+     * 账号不存在时也付一次口令哈希的代价:固定哑哈希与真实校验同 cost,响应时间不再泄露"有没有这个人"。
+     * 常量初始化时现算(不做懒加载、不硬编码字面量):硬编码一旦形态不合,checkpw 抛的就是 500 而不是拒绝。
+     */
+    private static final String TIMING_EQUALIZER_HASH = BCrypt.hashpw("snail-login-timing-equalizer");
 
     /** pick 成功后登录日志里的路径标注 */
     private static final String PICK_NOTE = "(选择租户)";
@@ -184,6 +191,12 @@ public class AuthService {
 
     private final List<String> wecomRedirectUris;
 
+    /**
+     * 客户端 IP 单点(B1-03):锁定桶、验证码限流、登录留痕全按它分键,
+     * 所以取 IP 的口径不能留在本类里"信任所有转发头"——那样一个 `-H 'X-Forwarded-For: 1.1.1.1'` 就能无限换桶。
+     */
+    private final ClientIpResolver clientIp;
+
     public AuthService(SysUserMapper userMapper, SysTenantMapper tenantMapper, SysLoginLogMapper loginLogMapper,
                        CaptchaService captchaService, LoginFailGuard failGuard, JwtTokenService jwtTokenService,
                        CacheEvictor cacheEvictor, SmsCaptchaService smsCaptchaService,
@@ -191,7 +204,7 @@ public class AuthService {
                        OAuthStateService oauthStateService, OAuthPickService oauthPickService,
                        SysUserIdentityMapper userIdentityMapper, List<SocialAuthPort> socialAuthPorts,
                        SnailRateGuard rateGuard, StringRedisTemplate redisTemplate,
-                       SnailAuthProperties authProps) {
+                       SnailAuthProperties authProps, ClientIpResolver clientIp) {
         this.userMapper = userMapper;
         this.tenantMapper = tenantMapper;
         this.loginLogMapper = loginLogMapper;
@@ -217,6 +230,7 @@ public class AuthService {
         this.dingtalkRedirectUris = parseRedirectUris(authProps.getOauth().getSources().getDingtalk().getRedirectUris());
         this.feishuRedirectUris = parseRedirectUris(authProps.getOauth().getSources().getFeishu().getRedirectUris());
         this.wecomRedirectUris = parseRedirectUris(authProps.getOauth().getSources().getWecom().getRedirectUris());
+        this.clientIp = clientIp;
     }
 
     /**
@@ -226,7 +240,7 @@ public class AuthService {
     public LoginSuccessVO login(LoginRequest request, HttpServletRequest http) {
         // 先去空白:锁定键与用户定位必须用同一字面量,否则 "admin " 会分裂成另一个计数桶
         String username = request.username().trim();
-        String ip = JakartaServletUtil.getClientIP(http);
+        String ip = clientIp.resolve(http);
         // 登录端归一:请求不带 scene 按 admin(管理系统)处理;非法值已被 DTO @Pattern 在参数校验层拦下
         String scene = LoginScene.normalize(request.scene());
         if (failGuard.isCredentialLocked(ip, username)) {
@@ -241,6 +255,8 @@ public class AuthService {
             user = TenantContextHolder.withoutTenant(() -> userMapper.selectOne(
                     Wrappers.<SysUser>lambdaQuery().eq(SysUser::getUsername, username)));
             if (user == null) {
+                // 时序对齐(B1-05):不存在也要走一次 bcrypt,否则"回得快的就是没这个人"是一条免口令的枚举通道
+                BCrypt.checkpw(request.password(), TIMING_EQUALIZER_HASH);
                 throw new LoginRejects.Credential("账号或密码错误");
             }
 
@@ -302,32 +318,34 @@ public class AuthService {
 
     /**
      * 发送登录短信验证码:人机闸(复用图形验证码)→ 三道限流闸(按尝试计账,失败不退额度)→
-     * 定位(存在才发,空集直报"账号不存在")→ 通道可用性 → 生成并登记验证码 → 经网关发送。
-     * 码值只在发送参数里出现一次,任何日志不输出;网关侧留痕(手机号打码)由 SmsPort 实现 负责。
+     * 定位 → 通道可用性 → 生成并登记验证码 → 经网关发送。
+     * 码值只在发送参数里出现一次,任何日志不输出;网关侧留痕(手机号打码)由 SmsPort 实现负责。
+     * 响应与结果彻底解耦(B1-04):号码无对应账号、通道缺席、网关报错,对外一律回"验证码已发送",
+     * 只在服务端留痕。旧写法直报"账号不存在"与"短信通道未配置",等于把一个免口令的枚举 oracle 和
+     * 一条通道探测口挂在业务入口上;真查问题看 sys_external_call_log 与本方法的 warn。
      */
     public void sendSmsCaptcha(SmsCaptchaRequest request, HttpServletRequest http) {
         requireSmsLoginEnabled();
         String phone = request.phone().trim();
-        String ip = JakartaServletUtil.getClientIP(http);
+        String ip = clientIp.resolve(http);
         captchaService.verify(ip, request.captchaKey(), request.captchaCode());
         smsCaptchaService.checkSendQuota(ip, phone);
         List<SysUser> hits = usersByPhone(phone);
-        if (hits.isEmpty()) {
-            throw BizException.badRequest("账号不存在");
-        }
-        // 缺席降级与邮件通道同口径:实现缺席(mock 关/真实现未接入)与 available()=false 同文案,
-        // 端点可用但发送被拒,其余功能不受影响
-        SmsPort smsPort = smsPortProvider.getIfAvailable();
-        if (smsPort == null || !smsPort.available()) {
-            throw BizException.badRequest("短信通道未配置");
-        }
+        // 额度在定位之后就消耗:未命中同样计费,拿"不存在的号"绕 IP 日额刷发送量不再有利可图
         String code = smsCaptchaService.issue(phone);
+        SmsPort smsPort = smsPortProvider.getIfAvailable();
+        if (hits.isEmpty() || smsPort == null || !smsPort.available()) {
+            log.info("短信验证码未实际发送: 命中={}, 通道可用={}",
+                    hits.size(), smsPort != null && smsPort.available());
+            return;
+        }
         try {
             smsPort.send(new SmsPort.SmsCommand(phone, smsLoginTemplateCode, Map.of("code", code),
                     "auth", "login-captcha", null));
         } catch (ExternalCallException e) {
-            // 网关侧已留失败流水;对调用方只给统一文案,不透传厂商错因
-            throw BizException.badRequest("短信发送失败,请稍后再试");
+            // 网关错因只进日志与流水:此处若回"发送失败",不存在的号回成功、存在的号回失败,
+            // 枚举 oracle 只是换了个说法又回来了
+            log.warn("短信网关发送失败(对外仍按已发送,排查看 sys_external_call_log 的失败流水)", e);
         }
     }
 
@@ -340,7 +358,7 @@ public class AuthService {
     public Object loginBySms(SmsLoginRequest request, HttpServletRequest http) {
         requireSmsLoginEnabled();
         String phone = request.phone().trim();
-        String ip = JakartaServletUtil.getClientIP(http);
+        String ip = clientIp.resolve(http);
         // 登录端归一:多账号命中时该 scene 会由 SmsPickRequest 在 pick 链重传(v1.3),两处必须一致
         String scene = LoginScene.normalize(request.scene());
         if (failGuard.isCredentialLocked(ip, phone)) {
@@ -418,7 +436,7 @@ public class AuthService {
             // 同一套 scene 闸在换令牌前再过一遍——选择等待期间租户可能被收回该端
             String scene = LoginScene.normalize(request.scene());
             SysTenant tenant = requireAccessible(chosen, scene);
-            return issueSmsToken(chosen, tenant, JakartaServletUtil.getClientIP(http),
+            return issueSmsToken(chosen, tenant, clientIp.resolve(http),
                     chosen.getPhone(), http, scene, PICK_NOTE);
         } catch (BizException e) {
             Long tenantId = chosen != null ? chosen.getTenantId() : 0L;
@@ -564,7 +582,7 @@ public class AuthService {
         if (!redirectUrisOf(source).contains(trimmed)) {
             throw BizException.badRequest("回调地址未登记");
         }
-        long count = rateGuard.record(OAUTH_ISSUE_KEY_PREFIX + JakartaServletUtil.getClientIP(http),
+        long count = rateGuard.record(OAUTH_ISSUE_KEY_PREFIX + clientIp.resolve(http),
                 OAUTH_ISSUE_WINDOW);
         if (count > OAUTH_ISSUE_LIMIT) {
             throw BizException.badRequest("请求过于频繁,请稍后再试");
@@ -579,10 +597,11 @@ public class AuthService {
      * 多命中走状态预筛后发 pickKey 候选列表(与短信链同构,身份验证在首调,pick 只是"选门")。
      * 失败分类与密码/短信链同构:凭证类(openId 已知)计 IP+openId 锁定,准入类不计数;
      * 厂商交换失败与 state 失效不计数;锁定检查在交换成功后(openId 此刻才可知)。
-     * 对外文案口径见方案 §5.2:绑定未命中给引导文案(与短信链"账号不存在"同级),状态类统一防探测。
+     * 对外文案口径见方案 §5.2:绑定未命中给引导文案,状态类统一防探测;短信发送侧自 B1-04 起
+     * 无论命中与否都回"已发送",不再给免口令的枚举口。
      */
     public Object loginByOauth(OAuthLoginRequest request, HttpServletRequest http) {
-        String ip = JakartaServletUtil.getClientIP(http);
+        String ip = clientIp.resolve(http);
         SocialAuthPort port = requireOauthSource(request.source());
         SysUser located = null;
         String openId = null;
@@ -699,7 +718,7 @@ public class AuthService {
             }
             SysTenant tenant = requireAccessible(chosen, LoginScene.ADMIN);
             saveBinding(candidate.source(), candidate.openId(), null, null, chosen);
-            failGuard.clearCredentialFails(JakartaServletUtil.getClientIP(http), candidate.openId());
+            failGuard.clearCredentialFails(clientIp.resolve(http), candidate.openId());
             return issueToken(chosen, tenant, http, candidate.openId(),
                     sourceLabel(candidate.source()) + "登录成功", candidate.source(), LoginScene.ADMIN, PICK_NOTE);
         } catch (BizException e) {
@@ -908,7 +927,7 @@ public class AuthService {
         row.setTenantId(tenantId);
         row.setUsername(username);
         row.setUserId(userId);
-        row.setIp(JakartaServletUtil.getClientIP(http));
+        row.setIp(clientIp.resolve(http));
         row.setBrowser(ua == null ? null : ua.getBrowser().getName());
         row.setOs(ua == null ? null : ua.getOs().getName());
         row.setLoginType(loginType);

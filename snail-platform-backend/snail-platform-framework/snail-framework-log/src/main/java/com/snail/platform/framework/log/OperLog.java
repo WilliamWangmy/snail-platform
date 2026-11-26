@@ -20,4 +20,11 @@ public @interface OperLog {
 
     /** 业务类型 */
     BusinessType businessType() default BusinessType.OTHER;
+
+    /**
+     * 是否记录入参。默认记;裸口令类端点显式置 false——脱敏有两条独立回路(切面按参数名、
+     * Masker 按 JSON 键形态),任一条在某个编译配置下失效都不该把明文写进审计表。
+     * 置 false 后仍留一条占位文案,让"这一行没入参"看起来是决定而不是故障。
+     */
+    boolean recordParams() default true;
 }

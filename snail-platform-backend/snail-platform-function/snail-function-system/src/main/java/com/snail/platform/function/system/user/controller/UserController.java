@@ -107,7 +107,9 @@ public class UserController {
 
     @PreAuthorize("hasAuthority('system:user:import')")
     @Operation(summary = "批量导入用户(口令与组织全批共用;全量校验,任一行不合法即整批不入库并逐行回报原因)")
-    @OperLog(module = "用户管理", businessType = BusinessType.IMPORT)
+    // recordParams=false:password 是裸 @RequestParam String,切面的 JSON 键脱敏吃不到它(见 B2-05)。
+    // 参数名脱敏是主闸,这里是第二道:谁在何时导入多少行仍由 method/operator/url/结果条数留痕,不靠入参明文。
+    @OperLog(module = "用户管理", businessType = BusinessType.IMPORT, recordParams = false)
     @PostMapping("/import")
     public R<UserImportVO> importUsers(@RequestParam("file") MultipartFile file,
                                        @RequestParam @NotBlank(message = "请输入初始密码")

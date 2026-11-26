@@ -2,11 +2,11 @@ package com.snail.platform.framework.log;
 
 import cn.hutool.core.exceptions.ExceptionUtil;
 import cn.hutool.core.util.StrUtil;
-import cn.hutool.extra.servlet.JakartaServletUtil;
 import cn.hutool.json.JSONUtil;
 import com.snail.platform.framework.core.context.LoginUser;
 import com.snail.platform.framework.core.context.LoginUserContextHolder;
 import com.snail.platform.framework.core.context.TenantContextHolder;
+import com.snail.platform.framework.core.web.ClientIpResolver;
 import com.snail.platform.framework.core.web.TraceFilter;
 import jakarta.servlet.ServletRequest;
 import jakarta.servlet.ServletResponse;
@@ -25,6 +25,7 @@ import java.util.concurrent.TimeUnit;
 import org.aspectj.lang.ProceedingJoinPoint;
 import org.aspectj.lang.annotation.Around;
 import org.aspectj.lang.annotation.Aspect;
+import org.aspectj.lang.reflect.MethodSignature;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.slf4j.MDC;
@@ -64,11 +65,19 @@ public class OperLogAspect implements DisposableBean {
     /** 落库出口;function 构件缺席(如纯框架冒烟上下文)时为 null,丢弃并告警 */
     private final ObjectProvider<OperLogSink> sinkProvider;
 
+    /**
+     * 客户端 IP 口径,现查不绑死:安全构件缺席的冒烟上下文里拿不到 Bean,
+     * 退化到 remoteAddrOnly(只认直连地址)而不是让留痕崩掉——审计宁可 IP 粗一点。
+     */
+    private final ObjectProvider<ClientIpResolver> clientIpProvider;
+
     /** 单线程落库池:审计写不追求吞吐,要的是不乱序不并发;有界队列宁丢勿堵 */
     private final ExecutorService executor;
 
-    public OperLogAspect(ObjectProvider<OperLogSink> sinkProvider) {
+    public OperLogAspect(ObjectProvider<OperLogSink> sinkProvider,
+                         ObjectProvider<ClientIpResolver> clientIpProvider) {
         this.sinkProvider = sinkProvider;
+        this.clientIpProvider = clientIpProvider;
         this.executor = new ThreadPoolExecutor(1, 1, 0L, TimeUnit.MILLISECONDS,
                 new ArrayBlockingQueue<>(2000),
                 runnable -> {
@@ -116,14 +125,21 @@ public class OperLogAspect implements DisposableBean {
             var request = attributes.getRequest();
             requestMethod = request.getMethod();
             url = StrUtil.maxLength(request.getRequestURI(), 255);
-            ip = JakartaServletUtil.getClientIP(request);
+            // 与认证链同一个 IP 口径(B1-03):留痕里的 IP 要能和登录日志/锁定桶对得上,
+            // 各取各的会让"谁做了这次操作"在两份表里指向不同主机
+            ip = clientIpProvider.getIfAvailable(ClientIpResolver::remoteAddrOnly).resolve(request);
         }
-        String param = SensitiveDataMasker.mask(truncate(serializableArgs(joinPoint.getArgs()), PARAM_RESULT_LIMIT));
+        // 先脱敏再截断:反序会让截断正好切在敏感键与其值之间,SensitiveDataMasker 的收尾引号形态吃不到,
+        // 明文反而留在列宽内(见 B10-03)。result 同理;errorMsg 是异常文案,不含 JSON 键形态,只截不脱。
+        String param = operLog.recordParams()
+                ? truncate(SensitiveDataMasker.mask(serializableArgs(
+                        joinPoint.getArgs(), parameterNames(joinPoint))), PARAM_RESULT_LIMIT)
+                : "[入参按注解不记录]";
 
         try {
             Object result = joinPoint.proceed();
             submit(tenantId, traceId, operLog, method, requestMethod, operator, ip, url,
-                    param, truncate(safeJson(result), PARAM_RESULT_LIMIT), 1, null, start);
+                    param, truncate(SensitiveDataMasker.mask(safeJson(result)), PARAM_RESULT_LIMIT), 1, null, start);
             return result;
         } catch (Throwable ex) {
             submit(tenantId, traceId, operLog, method, requestMethod, operator, ip, url,
@@ -169,15 +185,31 @@ public class OperLogAspect implements DisposableBean {
         return value.substring(0, limit) + "…[超长截断]";
     }
 
-    /** Servlet 容器对象、绑定结果与文件流不是"入参事实",不入日志;其余逐个归一化后 JSON 化 */
-    private String serializableArgs(Object[] args) {
+    /** 形参名来自 MethodSignature——ProceedingJoinPoint 本身没这个 API,非方法连接点按「无名」交给下游退化 */
+    private static String[] parameterNames(ProceedingJoinPoint joinPoint) {
+        return joinPoint.getSignature() instanceof MethodSignature method
+                ? method.getParameterNames()
+                : null;
+    }
+
+    /**
+     * Servlet 容器对象、绑定结果与文件流不是"入参事实",不入日志;其余逐个归一化后 JSON 化。
+     * 参数名命中敏感名单的裸形参直接换成 MASK:@RequestParam String password 这类实参不在 JSON 对象里,
+     * SensitiveDataMasker 的 "key":"value" 形态对它无从下手,明文会原样落 sys_oper_log.param(见 B2-05)。
+     * parameterNames 拿不到时(未带调试信息/编译参数)按"无名"处理,宁可少一层保护也不误伤业务值——
+     * 用户导入端点另有 @OperLog 显式标注兜底,双保险不依赖本解析。
+     */
+    private String serializableArgs(Object[] args, String[] parameterNames) {
         List<Object> kept = new ArrayList<>();
-        for (Object arg : args) {
+        for (int i = 0; i < args.length; i++) {
+            Object arg = args[i];
             if (arg instanceof ServletRequest || arg instanceof ServletResponse
                     || arg instanceof BindingResult || arg instanceof MultipartFile) {
                 continue;
             }
-            kept.add(normalize(arg));
+            String name = parameterNames != null && i < parameterNames.length ? parameterNames[i] : null;
+            kept.add(SensitiveDataMasker.isSensitiveKey(name) && arg instanceof String
+                    ? SensitiveDataMasker.MASK : normalize(arg));
         }
         if (kept.isEmpty()) {
             return "[]";
