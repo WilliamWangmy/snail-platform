@@ -108,6 +108,7 @@ public class BpmnSecurityValidator {
      * 表达式里允许出现的字符:标识符、空白与标量运算符。
      * 刻意不含 . ( ) [ ] , # @ ——这一条同时禁掉属性导航、方法调用、类型引用与参数传递,
      * ${bean.method()}、${execution.getVariable('x')}、${T(java.lang.Runtime)} 全部落网。
+     * # 另有前置硬拒:字符白名单只管 ${...} 内部,`#{...}` 整段裸着穿不进白名单,见 requireScalarExpression。
      */
     private static final String EXPRESSION_OPERATORS = "+-*/%<>=!&|~?:'\"";
 
@@ -561,12 +562,18 @@ public class BpmnSecurityValidator {
                 && ("conditionExpression".equals(element.getLocalName())
                         || "completionCondition".equals(element.getLocalName()))) {
             requireScalarCondition(text.trim());
-        } else if (text.contains("${")) {
+        } else if (text.contains("${") || text.contains("#{")) {
             requireScalarExpression(text);
         }
     }
 
     private void requireScalarExpression(String value) {
+        // 字符白名单里没有 #,但本函数只裁 ${...} 内部的字符,`#{...}` 整段是裸着穿过去的——
+        // 而 #{...} 在 Flowable 里是 deferred expression,求值后会再走一次 EL,能调 bean 与方法。
+        // 所以在扫描之前先无条件拒掉,一处收口覆盖 assignee/candidateUsers/candidateGroups/collection 等全部属性面。
+        if (value.contains("#{")) {
+            throw BizException.badRequest("表达式不允许 #{} 形态的 UEL(可调用方法或访问 bean):" + value);
+        }
         int cursor = 0;
         while ((cursor = value.indexOf("${", cursor)) >= 0) {
             int end = value.indexOf('}', cursor);
@@ -585,13 +592,15 @@ public class BpmnSecurityValidator {
     }
 
     /**
-     * conditionExpression 的文本是 JUEL 求值入口,而 JUEL 解析裸表达式并不需要 ${} 包裹——
-     * 只按"出现 ${ 才裁剪"会让 execution.getProcessEngineConfiguration() 这类裸方法调用
-     * 整段绕过字符白名单。因此条件表达式必须整体形如 ${...},再进标量字符白名单。
+     * conditionExpression 与 completionCondition 的整段文本是 JUEL 求值入口,而 JUEL 解析裸表达式
+     * 并不需要 ${} 包裹——只按"出现 ${ 才裁剪"会让 execution.getProcessEngineConfiguration() 这类裸方法调用
+     * 整段绕过字符白名单。因此条件表达式必须整体是一副 ${...},再进标量字符白名单。
+     * "整体"要数到第一个右括号:只看首尾的话 `${1}#{evil}`、`${x}${y}` 都算合规,
+     * 后面的第二副括号根本没人裁——它才是 ${ 之外的第二个绕过口。
      */
     private void requireScalarCondition(String text) {
-        if (!text.startsWith("${") || !text.endsWith("}")) {
-            throw BizException.badRequest("条件表达式必须形如 ${...},只允许读取标量变量:" + text);
+        if (!text.startsWith("${") || text.indexOf('}', 2) != text.length() - 1) {
+            throw BizException.badRequest("条件表达式必须整体形如 ${...},只允许读取标量变量:" + text);
         }
         requireScalarExpression(text);
     }
