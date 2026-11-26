@@ -10,6 +10,7 @@ import {
   downloadPlatformFile,
   fetchPlatformFileBlob,
   pagePlatformFiles,
+  uploadPlatformFile,
   type FileQuery,
   type FileVO,
 } from '@/api/file';
@@ -32,6 +33,32 @@ function reset(): void {
   query.fileName = '';
   query.bizType = '';
   void search();
+}
+
+/* --------------------------------- 上传 ----------------------------------- */
+
+/** 直传:点上传按钮即开文件选择器;类型不在前端选——平台面后端固定落 platform(内置字典唯一可由本面写的值)。 */
+const uploading = ref(false);
+
+const fileInput = ref<HTMLInputElement | null>(null);
+
+function pickFile(): void {
+  fileInput.value?.click();
+}
+
+async function onFileChange(event: Event): Promise<void> {
+  const input = event.target as HTMLInputElement;
+  const file = input.files?.[0];
+  input.value = '';
+  if (!file) return;
+  uploading.value = true;
+  try {
+    await uploadPlatformFile(file);
+    ElMessage.success('已上传');
+    await refresh();
+  } finally {
+    uploading.value = false;
+  }
 }
 
 /* --------------------------------- 预览 ----------------------------------- */
@@ -96,7 +123,28 @@ function rowActions(row: FileVO): RowAction[] {
         </div>
         <h1>平台文件</h1>
       </div>
+      <div class="head-actions">
+        <ElButton
+          v-permission="'platform:file:upload'"
+          type="primary"
+          :loading="uploading"
+          @click="pickFile"
+        >
+          <AppIcon
+            name="plus"
+            :size="15"
+          />
+          上传平台文件
+        </ElButton>
+      </div>
     </div>
+
+    <input
+      ref="fileInput"
+      type="file"
+      hidden
+      @change="onFileChange"
+    />
 
     <ElCard
       shadow="never"

@@ -41,7 +41,9 @@ import org.springframework.web.multipart.MultipartFile;
  * 入库失败的对象补偿、文件级可见性判权、按 storage_type 路由的下载与删除、本租户与平台面分页。
  * 上游:FileController/FilePlatformController;下游:StoragePortRegistry(按类型取端口)、
  * FileQuotaService(配额预检与锁行入库)、FileAccessPolicy(文件级可见性)、sys_file 读写。
- * 口径:写入端口缺席(snail.storage.type 为空)一律 400"文件存储未配置";
+ * 口径:文件类型按调用面收死——upload 是租户面(business 缺省,platform/avatar 拒绝)、uploadPlatform
+ * 是平台面(固定 platform)、uploadAvatar 是自助口(固定 avatar,bizId 取登录人),三者共用 store 的校验链;
+ * 写入端口缺席(snail.storage.type 为空)一律 400"文件存储未配置";
  * 下载先过权限码(@PreAuthorize)再过文件级可见性;删除同样先过权限码,数据面再按人收口——
  * 超管可删本租户任意文件,其余持码人只能删自己上传的;历史对象按 sys_file.storage_type 取端口,
  * 类型未配置明确报错,绝不回退当前后端;物理删失败只告警不回滚,残留对象由将来的 GC 任务清扫。
@@ -85,10 +87,15 @@ public class FileStorageService {
     private static final int FILE_TYPE_MAX_LENGTH = 50;
 
     /**
-     * 文件类型缺省值:平台文件(platform),与内置字典 sys_file_type 的种子默认项、
-     * sys_file.file_type 列默认值三方同码——字典值建后不可改且内置项不许删,该码终身稳定。
+     * 平台文件类型:内置字典 sys_file_type 的种子默认项 platform,与 sys_file.file_type 列的
+     * 历史缺省值同码——字典值建后不可改且内置项不许删,该码终身稳定。
+     * 这一值有越权含义:落库即对所有持 platform:file:list 者可跨租户 page/raw 读到,
+     * 故只有平台面上传口能写(B6-02),租户面给了就 400。
      */
-    private static final String DEFAULT_FILE_TYPE = "platform";
+    private static final String PLATFORM_FILE_TYPE = "platform";
+
+    /** 租户面上传的缺省文件类型:业务文件(business),同为 sys_file_type 内置值,与 platform/avatar 三方并列 */
+    private static final String BUSINESS_FILE_TYPE = "business";
 
     /** 头像业务域:与 bizId=用户ID 一起定位本人头像 */
     private static final String AVATAR_BIZ_TYPE = "avatar";
@@ -158,11 +165,33 @@ public class FileStorageService {
     }
 
     /**
-     * 上传:校验链顺序固定——文件名清洗→扩展名白名单(deny-by-default)→大小上限→配额预检;
+     * 上传(租户面):文件类型与业务域由调用面收口——头像命名空间与平台文件一律拒绝,
+     * 空类型归业务文件 business,校验与落库见 store。
+     */
+    public FileVO upload(MultipartFile file, String bizType, Long bizId, String fileType) {
+        String normalizedBizType = normalizeBizType(bizType);
+        String normalizedFileType = normalizeFileType(fileType, BUSINESS_FILE_TYPE);
+        // 泛化口不得触达 avatar:那一命名空间的 bizId 由登录人强制写入,收在这里就等于挡死顶替他人头像
+        if (AVATAR_BIZ_TYPE.equals(normalizedBizType) || AVATAR_FILE_TYPE.equals(normalizedFileType)) {
+            throw BizException.badRequest("头像请走自助上传口");
+        }
+        if (PLATFORM_FILE_TYPE.equals(normalizedFileType)) {
+            throw BizException.badRequest("平台文件请走平台面上传口");
+        }
+        return store(file, normalizedBizType, bizId, normalizedFileType);
+    }
+
+    /** 平台面上传:落库固定 fileType=platform,与平台面读侧守卫同一条口径,调用方传什么都不算 */
+    public FileVO uploadPlatform(MultipartFile file, String bizType) {
+        return store(file, normalizeBizType(bizType), null, PLATFORM_FILE_TYPE);
+    }
+
+    /**
+     * 上传校验链顺序固定——文件名清洗→扩展名白名单(deny-by-default)→大小上限→配额预检;
      * 通过后对象键服务端生成,原文件名只进元数据,下载路径永不拼用户输入。
      * 对象写成功后元数据入库失败(含授权配额竞态)时,尽力回收刚写入的对象,避免孤儿文件。
      */
-    public FileVO upload(MultipartFile file, String bizType, Long bizId, String fileType) {
+    private FileVO store(MultipartFile file, String bizType, Long bizId, String fileType) {
         StoragePort port = requireActivePort();
         if (file == null || file.isEmpty()) {
             throw BizException.badRequest("上传文件为空");
@@ -172,10 +201,6 @@ public class FileStorageService {
         if (ext == null || !extWhitelist.contains(ext)) {
             throw BizException.badRequest("文件类型不在白名单: " + (ext == null ? "无扩展名" : ext));
         }
-        // bizType 是自由标注字段,但会进查询条件与元数据落库:收口长度与字符集,防当垃圾场
-        String normalizedBizType = normalizeBizType(bizType);
-        // fileType 取自内置字典 sys_file_type 的下拉:不传按缺省值(平台文件)归一,超长按业务拒绝
-        String normalizedFileType = normalizeFileType(fileType);
         long size = file.getSize();
         if (size > maxSizeBytes) {
             throw BizException.badRequest("文件超过单文件上限 " + properties.getUpload().getMaxSizeMb() + "MB");
@@ -198,9 +223,9 @@ public class FileStorageService {
         row.setStorageKey(storageKey);
         // 这一列是历史对象的路由依据:日后换写入后端,老文件仍按行内类型取端口读
         row.setStorageType(storageRegistry.activeType());
-        row.setBizType(normalizedBizType);
+        row.setBizType(bizType);
         row.setBizId(bizId);
-        row.setFileType(normalizedFileType);
+        row.setFileType(fileType);
         LoginUser uploader = LoginUserContextHolder.get();
         row.setUploadBy(uploader == null ? null : uploader.userId());
         row.setUploadByName(uploader == null ? null : uploader.nickname());
@@ -215,6 +240,7 @@ public class FileStorageService {
 
     /**
      * 本人头像上传:业务域与文件类型固定为 avatar(字典内置值),只收图片扩展名且限 2MB。
+     * bizId 由登录人强制写入,这是 avatar 命名空间唯一的写入口(泛化口 upload 已拒绝该命名空间)。
      * 新图落库成功后再清旧行——反过来先删后传,一旦写存储失败用户头像就丢了。
      */
     public FileVO uploadAvatar(MultipartFile file) {
@@ -229,7 +255,7 @@ public class FileStorageService {
         if (file.getSize() > AVATAR_MAX_BYTES) {
             throw BizException.badRequest("头像大小不能超过 2MB");
         }
-        FileVO created = upload(file, AVATAR_BIZ_TYPE, userId, AVATAR_FILE_TYPE);
+        FileVO created = store(file, AVATAR_BIZ_TYPE, userId, AVATAR_FILE_TYPE);
         for (SysFile row : avatarRows(userId)) {
             if (!row.getFileId().equals(created.fileId())) {
                 removeRow(row);
@@ -250,11 +276,16 @@ public class FileStorageService {
         return new StorageDownload(file, requirePortOf(file).get(file.getStorageKey()));
     }
 
+    /**
+     * 头像行谓词:除 bizType/bizId/fileType 外再钉一层 uploadBy=本人——
+     * 挡住脏数据与任何绕过泛化口写进 avatar 命名空间的历史行(B6-01),读侧只认自己上传的那几张。
+     */
     private List<SysFile> avatarRows(Long userId) {
         return fileMapper.selectList(Wrappers.<SysFile>lambdaQuery()
                 .eq(SysFile::getBizType, AVATAR_BIZ_TYPE)
                 .eq(SysFile::getBizId, userId)
                 .eq(SysFile::getFileType, AVATAR_FILE_TYPE)
+                .eq(SysFile::getUploadBy, userId)
                 .orderByDesc(SysFile::getFileId));
     }
 
@@ -320,7 +351,7 @@ public class FileStorageService {
 
     /** 平台面跨租户检索:走登记的第三类豁免路径(TenantContextHolder.withoutTenant 窄窗口);口径收死为只查平台文件 */
     public PageResult<FileVO> platformPage(FileQuery query) {
-        return TenantContextHolder.withoutTenant(() -> doPage(query, DEFAULT_FILE_TYPE));
+        return TenantContextHolder.withoutTenant(() -> doPage(query, PLATFORM_FILE_TYPE));
     }
 
     /**
@@ -330,7 +361,7 @@ public class FileStorageService {
     public StorageDownload platformDownload(Long fileId) {
         return TenantContextHolder.withoutTenant(() -> {
             SysFile file = requireFile(fileId);
-            if (!DEFAULT_FILE_TYPE.equals(file.getFileType())) {
+            if (!PLATFORM_FILE_TYPE.equals(file.getFileType())) {
                 throw BizException.forbidden("平台面仅可读取平台文件");
             }
             return new StorageDownload(file, requirePortOf(file).get(file.getStorageKey()));
@@ -444,13 +475,13 @@ public class FileStorageService {
     }
 
     /**
-     * fileType 收口:空归缺省值(平台文件 platform),超长按业务拒绝;
-     * 合法取值域由前端下拉(内置字典 sys_file_type)圈定,这里只守列宽。
+     * fileType 收口:空归调用面给定的缺省值,超长按业务拒绝;
+     * 合法取值域由前端下拉(内置字典 sys_file_type)圈定,这里只守列宽与缺省。
      */
-    private static String normalizeFileType(String fileType) {
+    private static String normalizeFileType(String fileType, String defaultFileType) {
         String value = trimToNull(fileType);
         if (value == null) {
-            return DEFAULT_FILE_TYPE;
+            return defaultFileType;
         }
         if (value.length() > FILE_TYPE_MAX_LENGTH) {
             throw BizException.badRequest("fileType 长度不超过 " + FILE_TYPE_MAX_LENGTH);

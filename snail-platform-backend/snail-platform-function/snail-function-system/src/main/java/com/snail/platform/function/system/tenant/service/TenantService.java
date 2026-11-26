@@ -74,9 +74,13 @@ public class TenantService {
     /** 内置文件类型字典的类型标识:与 V2 种子逐字对齐,文件管理按它取下拉 */
     private static final String FILE_TYPE_DICT = "sys_file_type";
 
-    /** 内置文件类型字典的默认数据项:平台文件,业务落库值 platform(与 sys_file.file_type 列默认值同码) */
+    /** 内置文件类型字典的默认数据项:平台文件,只有平台面上传口能写落库值(platform) */
     private static final String FILE_TYPE_DEFAULT_LABEL = "平台文件";
     private static final String FILE_TYPE_DEFAULT_VALUE = "platform";
+
+    /** 内置文件类型字典的业务数据项:租户面上传的缺省落库值 business(B6-02) */
+    private static final String FILE_TYPE_BUSINESS_LABEL = "业务文件";
+    private static final String FILE_TYPE_BUSINESS_VALUE = "business";
 
     /** 内置文件类型字典的头像数据项:个人中心头像上传固定使用 avatar */
     private static final String FILE_TYPE_AVATAR_LABEL = "头像";
@@ -512,7 +516,8 @@ public class TenantService {
     }
 
     /**
-     * 复制内置文件类型字典,取值与 V2 种子逐列对齐(类型 sys_file_type + 数据项 平台文件/platform、头像/avatar)。
+     * 复制内置文件类型字典,取值与 V2 存储域种子逐列对齐(类型 sys_file_type + 数据项
+     * 平台文件/platform、头像/avatar、业务文件/business)。
      * is_system 恒为 1:内置字典只有种子与本处能造,DictService 的删除接口对内置类型与数据项一律拒绝;
      * 字典值仍可维护(新增/改标签/启停),文件管理上传与筛选按这个类型取下拉。
      */
@@ -529,6 +534,8 @@ public class TenantService {
                 "内置默认值,不可删除");
         insertBuiltinFileTypeData(type.getDictId(), FILE_TYPE_AVATAR_LABEL, FILE_TYPE_AVATAR_VALUE, 1,
                 "个人中心头像上传,内置值不可删除");
+        insertBuiltinFileTypeData(type.getDictId(), FILE_TYPE_BUSINESS_LABEL, FILE_TYPE_BUSINESS_VALUE, 2,
+                "租户面上传的缺省类型,内置值不可删除");
     }
 
     private void insertBuiltinFileTypeData(Long dictId, String label, String value, int sort, String remark) {

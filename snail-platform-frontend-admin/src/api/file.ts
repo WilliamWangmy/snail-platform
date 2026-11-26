@@ -13,7 +13,7 @@ export interface FileVO {
   /** sftp | s3 */
   storageType: string;
   bizType: string | null;
-  /** 文件类型,内置字典 sys_file_type 的值,platform=平台文件、avatar=头像 */
+  /** 文件类型,内置字典 sys_file_type 的值,business=业务文件、platform=平台文件、avatar=头像 */
   fileType: string;
   bizId: number | null;
   uploadBy: number | null;
@@ -49,7 +49,8 @@ export function downloadPlatformFile(file: FileVO): Promise<void> {
 
 /**
  * FormData 走唯一 axios 实例:实例未设全局 JSON 头,axios 会按 multipart 自动带 boundary。
- * fileType 取内置字典 sys_file_type 的字典值,不传后端按缺省值(平台文件 platform)归一。
+ * fileType 取内置字典 sys_file_type 的字典值;本口是租户面,不传后端归业务文件 business,
+ * platform 与 avatar 两种值一律被后端拒(前者只准平台面写,后者只准自助头像口写)。
  */
 export function uploadFile(
   file: File,
@@ -63,6 +64,14 @@ export function uploadFile(
   if (bizType) form.append('bizType', bizType);
   if (bizId !== undefined) form.append('bizId', String(bizId));
   return post<FileVO>('/system/file/upload', form);
+}
+
+/** 平台面上传:落库固定 fileType=platform,权限码 platform:file:upload,不接收 fileType 参数 */
+export function uploadPlatformFile(file: File, bizType?: string): Promise<FileVO> {
+  const form = new FormData();
+  form.append('file', file);
+  if (bizType) form.append('bizType', bizType);
+  return post<FileVO>('/platform/file/upload', form);
 }
 
 export function deleteFile(fileId: number): Promise<void> {

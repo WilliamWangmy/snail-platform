@@ -63,7 +63,7 @@ function reset(): void {
 /* --------------------------------- 上传 ----------------------------------- */
 
 /** 直传:不走弹窗,点上传按钮即开文件选择器,选中后立刻上传;
- * 类型固定归入 平台文件(platform,内置字典默认项,后端缺省同码)。 */
+ * 类型不传,后端按调用面归入 业务文件(business)——平台文件只准平台面写,前端不再固定发值。 */
 const uploading = ref(false);
 
 const fileInput = ref<HTMLInputElement | null>(null);
@@ -79,7 +79,7 @@ async function onFileChange(event: Event): Promise<void> {
   if (!file) return;
   uploading.value = true;
   try {
-    await uploadFile(file, 'platform');
+    await uploadFile(file);
     ElMessage.success('已上传');
     await refresh();
   } finally {

@@ -35,6 +35,8 @@ import org.springframework.web.util.UriUtils;
  * 职责:租户文件管理入口——上传、本租户分页、流式下载与删除;另含本人头像的上传与读取。
  * 下载要求 system:file:download,文件级可见性再由 FileAccessPolicy 判定;
  * 上传/删除是写操作挂 system:file:* 权限码并留痕;头像属于自助能力,只要求登录且只作用于本人。
+ * 口径:本面写的都是租户文件——fileType 空归业务文件 business,platform(平台文件,跨租户可读)
+ * 与 avatar(头像,只走自助口)两种值一律 400,资格与写入口径同面收在 FileStorageService.upload。
  * 上游:文件管理页面、个人中心;下游:FileStorageService。
  */
 @Tag(name = "文件管理")
