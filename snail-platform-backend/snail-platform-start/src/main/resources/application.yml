@@ -13,7 +13,9 @@ spring:
   application:
     name: snail-platform
   profiles:
-    active: ${SNAIL_PROFILE:dev}
+    # 无默认值(B1-01):缺失即启动失败。给 dev 兜底等于让"忘了设 profile"的部署带着
+    # dev 的公开占位密钥、DEBUG 日志与 127.0.0.1 连接串跑生产数据
+    active: ${SNAIL_PROFILE}
   # JWT 单链没有 httpBasic/formLogin,该自动配置只会造一个不可达的内存账号并往日志打印随机口令;
   # 排除后启动日志干净,也避免日后误开基础认证时默认账号成为后门
   autoconfigure:
@@ -27,6 +29,12 @@ spring:
       # 与 snail.storage.upload.max-size-mb 对齐,单点口径别漂移
       max-file-size: 50MB
       max-request-size: 50MB
+  task:
+    scheduling:
+      pool:
+        # 默认 scheduler 池只有 1:监控侧的采样 tick、告警评估、日志/指标清理全排在同一条线程上,
+        # 清理跑慢一次就吞掉一个采样窗口,曲线出现规则的洞(B8-01)
+        size: 4
   flyway:
     enabled: true
     # 单库，脚本集中在本模块 resources/db/migration，按 function 模块分子目录；Flyway 递归扫描，版本号全局递增

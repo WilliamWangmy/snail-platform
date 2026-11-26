@@ -106,6 +106,13 @@ public class SnailAuthFilter extends OncePerRequestFilter {
                                 log.warn("会话心跳写入失败,不影响本次认证: {}", e.getMessage());
                             }
                         }
+                    } else {
+                        // 吊销/失效的令牌只让身份退回匿名,租户号是 :92 为读托管表才临时注入的,此刻必须当场摘掉:
+                        // 否则 permitAll 端点(验证码、登录页配置)会以"匿名 + 该租户"的形态进 SQL,
+                        // 与 SnailTenantLineHandler 的"无上下文即关闭租户条件"方向相反(B10-02)。
+                        // 不能改成"把 :92 的 set 后移到判定之后"——loginUserOf 与 authoritiesOf 都要读租户托管表,
+                        // 无上下文时租户拦截器 fail-fast,整个认证链反而起不来。
+                        TenantContextHolder.clear();
                     }
                     // 快照无版本(用户已删/停用、租户停用/到期)直接判无效;版本不一致视同令牌已被吊销,保持匿名交授权规则出 401
                 }

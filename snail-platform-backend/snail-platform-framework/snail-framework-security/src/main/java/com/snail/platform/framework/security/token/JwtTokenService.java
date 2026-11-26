@@ -13,14 +13,21 @@ import java.nio.charset.StandardCharsets;
 import java.text.ParseException;
 import java.time.Duration;
 import java.time.Instant;
+import java.util.Base64;
 import java.util.Date;
+import java.util.Set;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 
 /**
  * 职责:平台 JWT 的唯一签发与校验处,HS256,载荷只放 uid/tid/uname/oid/ver 五项身份事实。
+ * 同时是密钥的启动闸门:长度、公开占位字面量、prod 熵三条都在构造期判,不合格拒绝启动(B1-01)。
  * 上游:SnailSecurityConfig 装配;下游:认证链签发、过滤器回验。
  * 不做:refresh token、token 黑名单——无状态到期即失效是本期口径。
  */
 public class JwtTokenService {
+
+    private static final Logger log = LoggerFactory.getLogger(JwtTokenService.class);
 
     /** 用户 ID 载荷键 */
     private static final String CLAIM_UID = "uid";
@@ -40,17 +47,47 @@ public class JwtTokenService {
     /** 统一 401 文案:过期与伪造不可分辨,防时间窗探测 */
     private static final String UNIFIED_401_MESSAGE = "登录状态无效,请重新登录";
 
+    /**
+     * 随仓库分发的公开占位密钥(B1-01)。精确匹配,不按长度判——dev 那串 50 字符在"≥32"这条规则下是合法的,
+     * 长度判断对它无效;命中即等于"任何读到本仓库源码的人都拿到了签发管理员令牌的能力"。
+     * 只放逐字核过的历史字面量,模糊匹配会误伤下游自拟的口令。
+     */
+    private static final Set<String> PUBLIC_PLACEHOLDER_SECRETS = Set.of(
+            "snail-platform-dev-jwt-secret-change-me-0123456789");
+
     /** HS256 签名密钥 */
     private final byte[] secret;
 
     /** 令牌有效期 */
     private final Duration ttl;
 
-    /** 读取密钥与有效期;密钥缺失或短于 32 字符、有效期非正数都在启动期即拒绝 */
-    public JwtTokenService(SnailSecurityProperties properties) {
+    /**
+     * 读取密钥与有效期,三道闸都在构造期拒绝启动:
+     * ① 缺失或短于 32 字符;② 命中公开占位字面量(prod 拒绝、dev 告警放行);
+     * ③ prod 额外要求熵——能按 base64 解出 ≥32 字节,否则须显式 `secret-insecure-ack=true`。
+     * ②③ 只在 prod 严格,是因为 profile 已无默认值(application.yml),能跑在 dev 就是显式选择;
+     * 但②在非 prod 也留一句 warn,免得有人拿 dev 进程直接对外提供演示环境。
+     *
+     * @param prodProfile 当前激活 profile 是否含 prod;由装配点判定,本类不认 Spring 环境
+     */
+    public JwtTokenService(SnailSecurityProperties properties, boolean prodProfile) {
         String configured = properties.getJwt().getSecret();
         if (configured == null || configured.length() < 32) {
             throw new IllegalStateException("snail.security.jwt.secret 缺失或短于 32 字符,拒绝启动");
+        }
+        if (PUBLIC_PLACEHOLDER_SECRETS.contains(configured)) {
+            if (prodProfile) {
+                throw new IllegalStateException(
+                        "snail.security.jwt.secret 是随仓库分发的公开占位值,任何人可用它自签管理员令牌,"
+                                + "prod 拒绝启动。请注入 SNAIL_JWT_SECRET(生成:openssl rand -base64 32)");
+            }
+            log.warn("dev profile 正在使用随仓库分发的公开占位 JWT 密钥:本机开发可用,"
+                    + "但这份进程一旦对外提供服务,任何人都能自签平台管理员令牌。要消除本告警请注入 SNAIL_JWT_SECRET");
+        }
+        if (prodProfile && !properties.getJwt().isSecretInsecureAck() && !hasBase64Entropy(configured)) {
+            throw new IllegalStateException("prod 的 snail.security.jwt.secret 熵不足:要求能按 base64 解出 ≥32 字节"
+                    + "(生成:openssl rand -base64 32)。密钥来自 KMS 等非 base64 形态时,"
+                    + "请显式置 snail.security.jwt.secret-insecure-ack=true,拒绝启动");
         }
         long expireMinutes = properties.getJwt().getExpireMinutes();
         if (expireMinutes <= 0) {
@@ -58,6 +95,15 @@ public class JwtTokenService {
         }
         this.secret = configured.getBytes(StandardCharsets.UTF_8);
         this.ttl = Duration.ofMinutes(expireMinutes);
+    }
+
+    /** base64 形态且解出 ≥32 字节才算有熵;含空白/非法字符的口令在这里判不合格 */
+    private static boolean hasBase64Entropy(String configured) {
+        try {
+            return Base64.getDecoder().decode(configured).length >= 32;
+        } catch (IllegalArgumentException e) {
+            return false;
+        }
     }
 
     /** 签发访问令牌 */

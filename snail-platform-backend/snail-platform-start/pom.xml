@@ -19,6 +19,19 @@
     <packaging>jar</packaging>
     <name>snail-platform-start</name>
 
+    <properties>
+        <!--
+          需要真实 MySQL/Valkey 的流程测试统一挂 @Tag("db-required")，默认排除。
+          为什么不用 @EnabledIfEnvironmentVariable 当闸门（B2-07 的病灶）：那个注解在变量缺席时
+          只把整类记为 assumption 跳过，构建结果仍是绿——授权链回归在 CI 里可以长年一条没跑而无人察觉。
+          改成 surefire 组之后，"不跑"是命令行上看得见的显式选择（默认值写死在本属性），
+          要跑就 -Dsnail.test.excludedGroups= 覆盖，同时必须提供 SNAIL_DB_* / SNAIL_REDIS_* 口令。
+          自定义属性名而非直接用 surefire 的 excludedGroups：POM 里显式配置过的参数会屏蔽同名用户属性，
+          借一层属性才能让命令行覆盖生效。
+        -->
+        <snail.test.excludedGroups>db-required</snail.test.excludedGroups>
+    </properties>
+
     <dependencies>
         <dependency>
             <groupId>com.snail.platform</groupId>
@@ -112,6 +125,21 @@
             <plugin>
                 <groupId>org.springframework.boot</groupId>
                 <artifactId>spring-boot-maven-plugin</artifactId>
+            </plugin>
+            <plugin>
+                <groupId>org.apache.maven.plugins</groupId>
+                <artifactId>maven-surefire-plugin</artifactId>
+                <configuration>
+                    <excludedGroups>${snail.test.excludedGroups}</excludedGroups>
+                    <!--
+                      流程测试要的 dev profile 在这里显式给,不再靠 application.yml 的 `:dev` 兜底(B1-01):
+                      那条兜底已删,共享配置从此"不设 SNAIL_PROFILE 就启动失败"——生产漏设必须炸,
+                      但测试进程是自己人,用系统属性钉住 dev,既不动生产的 fail-fast 语义,也不逼每个人导一次环境变量。
+                    -->
+                    <systemPropertyVariables>
+                        <spring.profiles.active>dev</spring.profiles.active>
+                    </systemPropertyVariables>
+                </configuration>
             </plugin>
         </plugins>
     </build>

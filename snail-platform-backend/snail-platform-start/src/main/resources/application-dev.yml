@@ -20,7 +20,8 @@ logging:
 snail:
   security:
     jwt:
-      # 开发占位密钥只住 dev profile;生产密钥必须由 SNAIL_JWT_SECRET 提供,共享配置无默认可漏
+      # 开发占位密钥只住 dev profile;生产密钥必须由 SNAIL_JWT_SECRET 提供,共享配置无默认可漏。
+      # 这串字面量在 JwtTokenService 的公开占位黑名单里:同值出现在 prod 一律拒绝启动,在 dev 只 warn(B1-01)
       secret: ${SNAIL_JWT_SECRET:snail-platform-dev-jwt-secret-change-me-0123456789}
   external:
     sms:
@@ -44,6 +45,13 @@ snail:
       base-dir: ${SNAIL_SFTP_BASE_DIR:/data/snail/files}
       # 本机存储多为自签指纹;生产保持严格校验并按 known-hosts 带外分发
       strict-host-key-checking: ${SNAIL_SFTP_STRICT_HOST_KEY:false}
+    s3:
+      # 本机 MinIO 的开发默认端点与演示凭据:只随 dev profile 生效,共享 config/storage.yml 一律空默认(B6-08)。
+      # 这串值公开可读,所以它只允许指向 127.0.0.1;生产注入 SNAIL_S3_* 且缺项即拒绝启动
+      endpoint: ${SNAIL_S3_ENDPOINT:http://localhost:9000}
+      bucket: ${SNAIL_S3_BUCKET:snail-platform}
+      access-key: ${SNAIL_S3_AK:admin}
+      secret-key: ${SNAIL_S3_SK:Admin@12345}
   db:
     tenant:
       # 租户过滤豁免清单：平台级表、纯关系表、只增日志表；口径详见 docs/system-business-design.md
