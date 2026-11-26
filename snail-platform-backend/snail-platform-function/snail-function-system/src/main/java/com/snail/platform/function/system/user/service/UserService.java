@@ -59,7 +59,8 @@ import org.springframework.transaction.annotation.Transactional;
  * 也不允许停用或删除本租户最后一个启用的管理员——个人自锁只是自己进不来,整租户失去管理员就没人能授权、能把人加回来。
  * 数据权限:列表查询按当前登录者 data_scope 开窗过滤;详情、档案修改、停用、删除、重置口令、强制下线、
  * 分配角色七类定点操作必须过 requireUserInScope 闸(目标用户在可见集内);建号与调岗还需目标组织可授权。
- * 分配的角色档位不得宽于操作者自身最宽档(resolveGrantable),防纵向提权。
+ * 分配的角色要过两道闸(resolveGrantable):数据档位不得宽于操作者自身最宽档,角色展开出的权限码
+ * 还必须 ⊆ 操作者自己的码集——只判档位时,内置 admin 在本租户窗口内且档位不宽,窄权限者能一步自授满码。
  * 授权集变化/删号/停用启用会让该用户的 userPerms 与 userSession 缓存失效,停用与收权即时生效,不等令牌过期。
  * 上游:UserController;下游:sys_user/sys_user_role 写读、sys_org/sys_role 前置校验、sys_tenant 上限读取。
  */
@@ -102,10 +103,14 @@ public class UserService {
     /** 第三方身份绑定读:用户详情只读展示;写入方在 auth 登录链(豁免表,tenant_id 不参与过滤) */
     private final SysUserIdentityMapper userIdentityMapper;
 
+    /** 授权链的尺子:角色能否授出去按展开码集判,与 data_scope 档位是两道独立的闸 */
+    private final UserPermissionService userPermissionService;
+
     public UserService(SysUserMapper userMapper, SysOrgMapper orgMapper, SysRoleMapper roleMapper,
                        SysUserRoleMapper userRoleMapper, SysTenantMapper tenantMapper,
                        DataScopeService dataScopeService, CacheEvictor cacheEvictor,
-                       SysUserIdentityMapper userIdentityMapper) {
+                       SysUserIdentityMapper userIdentityMapper,
+                       UserPermissionService userPermissionService) {
         this.userMapper = userMapper;
         this.orgMapper = orgMapper;
         this.roleMapper = roleMapper;
@@ -114,6 +119,7 @@ public class UserService {
         this.dataScopeService = dataScopeService;
         this.cacheEvictor = cacheEvictor;
         this.userIdentityMapper = userIdentityMapper;
+        this.userPermissionService = userPermissionService;
     }
 
     /**
@@ -468,19 +474,29 @@ public class UserService {
         cacheEvictor.evict("userSession", sessionKey(userId));
     }
 
-    /** 全量覆盖:先删该用户全部授权再按新集插入,提交集即最终态 */
+    /**
+     * 全量覆盖:先删该用户全部授权再按新集插入,提交集即最终态。
+     * 收权也是危险动作——提交集可以为空,于是"最后一个启用的管理员摘掉自己的 admin 角色"与删号/停号
+     * 丢掉的是同一个东西:整租户的管理入口(再没人能分配角色,也没人能把人加回来,只能改库)。
+     * 因此这里与删除/停用共用 requireNotLastEnabledAdmin 同一把闸。
+     */
     @Transactional
     public void assignRoles(Long userId, List<Long> roleIds) {
-        requireUser(userId);
+        SysUser target = requireUser(userId);
         requireUserInScope(userId);
+        requireNotLastEnabledAdmin(target, "收权");
         replaceRoles(userId, resolveGrantable(roleIds));
         cacheEvictor.evict("userPerms", userId);
         cacheEvictor.evict("userSession", sessionKey(userId));
     }
 
     /**
-     * 解析并校验授权集:角色必须全部落在本租户,且档位不得宽于操作者自身最宽档——
-     * 防"仅本人档"的操作者借分配角色授出全部档角色,给自己或他人开纵向提权口子。
+     * 解析并校验授权集,两道各自独立的闸:
+     * ①档位闸——角色数据档位不得宽于操作者自身最宽档,防"仅本人档"的操作者借分配角色授出全部档角色;
+     * ②码集闸——角色展开出的权限码必须 ⊆ 操作者自身码集,防"档位相同但菜单极窄"的自定义角色
+     *   把内置 admin(展开即全集)授给自己,一步拿满全平台码。
+     * ①只管行可见范围,②只管功能面;历史事故(B2-01)正是只有①——内置 admin 在本租户窗口内、
+     * 档位也不宽于操作者,于是被当作"可授出"授给了窄权限的人。
      */
     private List<SysRole> resolveGrantable(List<Long> roleIds) {
         List<Long> distinct = roleIds == null ? List.of() : roleIds.stream()
@@ -496,12 +512,29 @@ public class UserService {
         if (broadest == null) {
             throw BizException.forbidden("当前登录人没有可用角色,不能分配角色");
         }
+        Set<String> operatorCodes = userPermissionService.authoritiesOf(LoginUserContextHolder.userId());
         for (SysRole role : roles) {
             if (role.getDataScope() == null || role.getDataScope() < broadest) {
                 throw BizException.forbidden("不能分配数据档位宽于自身权限的角色: " + role.getRoleName());
             }
+            requireCodesCoveredByOperator(userPermissionService.authoritiesOfRole(role), operatorCodes,
+                    role.getRoleName());
         }
         return roles;
+    }
+
+    /**
+     * 码集闸的判定与文案:差集点名前若干个权限码,让操作者看见自己缺什么,而不是只拿到一句无权限。
+     * 口径自带收敛:内置超管授出内置 admin 角色时两边码集相等,恒放行——"管理员加管理员"这条主流程不受影响。
+     */
+    private static void requireCodesCoveredByOperator(Set<String> target, Set<String> operator, String subject) {
+        List<String> missing = target.stream().filter(code -> !operator.contains(code)).sorted().toList();
+        if (missing.isEmpty()) {
+            return;
+        }
+        String preview = String.join(", ", missing.subList(0, Math.min(5, missing.size())));
+        throw BizException.forbidden("不能授出自身没有的权限: " + subject + " 携带 " + preview
+                + (missing.size() > 5 ? " 等 " + missing.size() + " 项" : ""));
     }
 
     /**
@@ -525,8 +558,8 @@ public class UserService {
     }
 
     /**
-     * 最后一个启用的管理员不许删/停:丢掉的不是一个账号,而是整租户的管理入口——再没人能分配角色,
-     * 也没人能把人加回来,只能改库。
+     * 最后一个启用的管理员不许删/停/收权:丢掉的不是一个账号,而是整租户的管理入口——再没人能分配角色,
+     * 也没人能把人加回来,只能改库。三个入口(删除 :460、停用 :439、分配角色)共用本闸,动作词由调用方给。
      * 判定沿用语义 A 那把尺(isSuperAdmin)加"本人启用";别人的启用状态每次现查,不信缓存。
      * 数之前先锁租户行(与 checkAccountLimit 同一把锁):两个管理员同时互相停用时,不锁会各自数到
      * "还有一个"而双双放行,结果整租户零管理员。

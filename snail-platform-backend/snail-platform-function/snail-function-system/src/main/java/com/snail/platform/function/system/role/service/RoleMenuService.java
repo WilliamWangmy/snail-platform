@@ -1,6 +1,7 @@
 package com.snail.platform.function.system.role.service;
 
 import com.baomidou.mybatisplus.core.toolkit.Wrappers;
+import com.snail.platform.framework.core.context.LoginUserContextHolder;
 import com.snail.platform.framework.core.exception.BizException;
 import com.snail.platform.framework.security.authority.AuthorityChecker;
 import com.snail.platform.function.system.menu.entity.SysMenu;
@@ -21,6 +22,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
+import java.util.stream.Collectors;
 import com.snail.platform.function.system.support.CacheEvictor;
 import org.springframework.security.access.AccessDeniedException;
 import org.springframework.stereotype.Service;
@@ -31,6 +33,8 @@ import org.springframework.transaction.annotation.Transactional;
  * 当前用户菜单树住在 role 子域:它以"用户被授了哪些菜单"为事实源,菜单子域不得反向依赖角色。
  * 授权口径:持有 platform:role:assign-menu 才可提交 platform 面菜单;否则只替换租户面授权,
  * 平台面既有授权原样保留,租户管理员无法顺手抹掉平台授权。
+ * 无论有无平台码,提交的菜单带出的权限码必须 ⊆ 操作者自身码集(UserPermissionService 展开),
+ * 否则 assign-menu 一枚码就能把整棵树铺进自己的角色。
  * 缓存:授权变更清空 userPerms;菜单树本身不缓存,授权立即反映到导航。
  * 上游:RoleMenuController、MenuRouteController;下游:sys_role/sys_user_role/sys_menu/sys_role_menu 读,授权写。
  */
@@ -85,14 +89,18 @@ public class RoleMenuService {
     /** 缓存失效出口:授权变更走编程式提交后失效,与全平台其余写路径同一口径 */
     private final CacheEvictor cacheEvictor;
 
+    /** 授权链的码集尺子:提交的菜单带出哪些权限码、操作者自己有哪些码,都由它算 */
+    private final UserPermissionService userPermissionService;
+
     public RoleMenuService(SysRoleMapper roleMapper, SysUserRoleMapper userRoleMapper,
                            SysRoleMenuMapper roleMenuMapper, SysMenuMapper menuMapper,
-                           CacheEvictor cacheEvictor) {
+                           CacheEvictor cacheEvictor, UserPermissionService userPermissionService) {
         this.roleMapper = roleMapper;
         this.userRoleMapper = userRoleMapper;
         this.roleMenuMapper = roleMenuMapper;
         this.menuMapper = menuMapper;
         this.cacheEvictor = cacheEvictor;
+        this.userPermissionService = userPermissionService;
     }
 
     /**
@@ -230,10 +238,14 @@ public class RoleMenuService {
     /**
      * 整包授权:持平台码者全量替换;否则只替换租户面,平台面既有行保留。
      * 提交平台面菜单但无平台码 → 403,不静默丢弃。
+     * 三道闸从外到内:①角色存在性(租户窗口)②平台面资格 ③码集包含——历史缺口是③,
+     * 持 assign-menu 但业务码极窄的操作者可以把整棵树铺进自己角色,下一请求即生效(见 B2-02)。
+     * 内置角色(is_system=1)在此之上再加一道:持平台码者整包替换时不得让平台面授权净减少
+     * (见 B2-04,与 RoleService.requireBuiltinReadOnly 同一把尺);无平台码者走的删除口本就排除平台行。
      */
     @Transactional
     public void assign(Long roleId, List<Long> menuIds) {
-        requireRole(roleId);
+        SysRole role = requireRole(roleId);
         Set<Long> distinct = new LinkedHashSet<>(menuIds);
         List<SysMenu> menus = distinct.isEmpty() ? List.of() : menuMapper.selectBatchIds(distinct);
         // 数量对不上说明提交的 ID 里有已删或不存在的菜单:整包拒,不悄悄丢掉那几个
@@ -246,14 +258,30 @@ public class RoleMenuService {
         if (touchesPlatform && !canAssignPlatform) {
             throw new AccessDeniedException("无权限授予平台菜单");
         }
+        requireCodesCoveredByOperator(menus);
+        // 平台面菜单 id 集:既要给"只清租户面"的删除做排除,也要给下面的内置角色净减少校验当对照
+        Set<Long> platformMenuIds = new LinkedHashSet<>(menuMapper.selectList(Wrappers.<SysMenu>lambdaQuery()
+                        .eq(SysMenu::getScope, SCOPE_PLATFORM))
+                .stream().map(SysMenu::getMenuId).toList());
+        // 只有"无平台码"那条删除口(notIn 平台面)会把平台行留下;持码者的整包删除是先删后插,
+        // 漏提交任一平台节点就等于把它永久删掉。所以净减少只在 canAssignPlatform 分支判,否则会把没删的东西判成事故。
+        if (Integer.valueOf(1).equals(role.getIsSystem()) && canAssignPlatform) {
+            Set<Long> grantedPlatform = roleMenuMapper.selectList(Wrappers.<SysRoleMenu>lambdaQuery()
+                            .eq(SysRoleMenu::getRoleId, roleId))
+                    .stream().map(SysRoleMenu::getMenuId)
+                    .filter(platformMenuIds::contains)
+                    .collect(Collectors.toSet());
+            List<Long> dropped = grantedPlatform.stream().filter(menuId -> !distinct.contains(menuId))
+                    .sorted().toList();
+            if (!dropped.isEmpty()) {
+                throw BizException.badRequest("内置角色的平台面授权不得减少,本次缺少菜单: " + dropped);
+            }
+        }
 
         if (canAssignPlatform) {
             roleMenuMapper.delete(Wrappers.<SysRoleMenu>lambdaQuery()
                     .eq(SysRoleMenu::getRoleId, roleId));
         } else {
-            List<Long> platformMenuIds = menuMapper.selectList(Wrappers.<SysMenu>lambdaQuery()
-                            .eq(SysMenu::getScope, SCOPE_PLATFORM))
-                    .stream().map(SysMenu::getMenuId).toList();
             if (platformMenuIds.isEmpty()) {
                 roleMenuMapper.delete(Wrappers.<SysRoleMenu>lambdaQuery()
                         .eq(SysRoleMenu::getRoleId, roleId));
@@ -281,6 +309,27 @@ public class RoleMenuService {
             throw BizException.badRequest("角色不存在");
         }
         return role;
+    }
+
+    /**
+     * 码集闸:提交菜单带出的权限码,必须全部落在操作者自己持有的码集内。
+     * 目录/外链无码,不参与比对——父目录跟着有码的子节点走,本身不构成扩权。
+     * 与 UserService.requireCodesCoveredByOperator 同一把尺(UserPermissionService 展开),
+     * 但文案各留一份:这里点名的是菜单权限码,那里点名的是被授出的角色。
+     */
+    private void requireCodesCoveredByOperator(List<SysMenu> menus) {
+        Set<String> operatorCodes = userPermissionService.authoritiesOf(LoginUserContextHolder.userId());
+        List<String> missing = menus.stream()
+                .map(SysMenu::getPermCode)
+                .filter(code -> code != null && !code.isBlank())
+                .filter(code -> !operatorCodes.contains(code))
+                .distinct().sorted().toList();
+        if (missing.isEmpty()) {
+            return;
+        }
+        String preview = String.join(", ", missing.subList(0, Math.min(5, missing.size())));
+        throw BizException.forbidden("不能授予自身没有的权限: " + preview
+                + (missing.size() > 5 ? " 等 " + missing.size() + " 项" : ""));
     }
 
     /** 展示端路由口径:管理端(1)含外链(3),数据大屏(2)/流程端(4)/移动端(5)各自独占一棵树 */
