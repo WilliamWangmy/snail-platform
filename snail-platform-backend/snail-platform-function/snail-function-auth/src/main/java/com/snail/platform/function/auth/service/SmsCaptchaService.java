@@ -50,6 +50,15 @@ public class SmsCaptchaService {
     /** 超限统一文案:不区分命中哪道闸,不给攻击者反馈探测面 */
     public static final String SEND_FREQUENT_MESSAGE = "短信发送过于频繁,请稍后再试";
 
+    /** 登录场景编码:沿用历史键形态(无场景段),已在线的旧码不受部署影响 */
+    public static final String SCENE_LOGIN = "login";
+
+    /** 找回密码场景编码 */
+    public static final String SCENE_RESET = "reset";
+
+    /** 注册核验手机号场景编码 */
+    public static final String SCENE_REGISTER = "register";
+
     /** 随机源:验证码唯一随机性所在,复用同一实例 */
     private final SecureRandom random = new SecureRandom();
 
@@ -69,8 +78,16 @@ public class SmsCaptchaService {
      * 码值只在返回值里出现一次(进短信参数),任何日志不得输出。
      */
     public String issue(String phone) {
+        return issue(phone, SCENE_LOGIN);
+    }
+
+    /**
+     * 场景化的生成登记:登录链沿用历史键,注册/找回等新场景以场景段隔离——
+     * 场景间互不核销,登录码不能拿去完成注册或改密(反之亦然),重发互不覆盖。
+     */
+    public String issue(String phone, String scene) {
         String code = String.format("%0" + CODE_LENGTH + "d", random.nextInt(1_000_000));
-        redisTemplate.opsForValue().set(KEY_CODE_PREFIX + phone, code, CODE_TTL);
+        redisTemplate.opsForValue().set(codeKey(phone, scene), code, CODE_TTL);
         return code;
     }
 
@@ -80,6 +97,11 @@ public class SmsCaptchaService {
      * 错码属于凭证失败(LoginRejects.Credential):由调用方计入 IP+手机号锁定,与图形验证码口径分离。
      */
     public void verify(String ip, String phone, String smsCode) {
+        verify(ip, phone, smsCode, SCENE_LOGIN);
+    }
+
+    /** 场景化核销:与 issue 同键同场景,错码穷举计数按 IP+手机号计(与场景无关,同一来源共享阈值) */
+    public void verify(String ip, String phone, String smsCode, String scene) {
         String failKey = KEY_FAIL_PREFIX + clientKey(ip) + ":" + phone;
         if (rateGuard.isLocked(failKey, MAX_FAILS_PER_WINDOW)) {
             throw new LoginRejects.Credential("验证码错误次数过多,请稍后再试");
@@ -88,7 +110,7 @@ public class SmsCaptchaService {
             countFail(failKey);
             throw new LoginRejects.Credential("请输入短信验证码");
         }
-        String cached = redisTemplate.opsForValue().getAndDelete(KEY_CODE_PREFIX + phone);
+        String cached = redisTemplate.opsForValue().getAndDelete(codeKey(phone, scene));
         if (cached == null) {
             countFail(failKey);
             throw new LoginRejects.Credential("验证码已过期,请重新获取");
@@ -98,6 +120,36 @@ public class SmsCaptchaService {
             throw new LoginRejects.Credential("验证码错误");
         }
         rateGuard.clear(failKey);
+    }
+
+    /**
+     * 场景化预检(只比对不核销):两步式找回的第一步验码用——码在这里不删除,
+     * 仍保持有效,第二步重置时才经 verify 做一次性核销。错码照常按 IP+手机号计数防穷举。
+     */
+    public void verifyPeek(String ip, String phone, String smsCode, String scene) {
+        String failKey = KEY_FAIL_PREFIX + clientKey(ip) + ":" + phone;
+        if (rateGuard.isLocked(failKey, MAX_FAILS_PER_WINDOW)) {
+            throw new LoginRejects.Credential("验证码错误次数过多,请稍后再试");
+        }
+        if (smsCode == null || smsCode.isBlank()) {
+            countFail(failKey);
+            throw new LoginRejects.Credential("请输入短信验证码");
+        }
+        String cached = redisTemplate.opsForValue().get(codeKey(phone, scene));
+        if (cached == null) {
+            countFail(failKey);
+            throw new LoginRejects.Credential("验证码已过期,请重新获取");
+        }
+        if (!cached.equals(smsCode.trim())) {
+            countFail(failKey);
+            throw new LoginRejects.Credential("验证码错误");
+        }
+        rateGuard.clear(failKey);
+    }
+
+    /** 答案键:登录场景保持历史形态(snail:auth:sms:{phone}),其余场景插一段场景编码 */
+    private static String codeKey(String phone, String scene) {
+        return SCENE_LOGIN.equals(scene) ? KEY_CODE_PREFIX + phone : KEY_CODE_PREFIX + scene + ":" + phone;
     }
 
     /**

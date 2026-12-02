@@ -286,6 +286,31 @@
   font-size: 10.5px;
 }
 
+/* 忘记密码/注册入口链接:辅助色小字,悬停转主色 */
+.login-foot-link,
+.login-register-row a {
+  color: var(--app-muted);
+  font-size: 12px;
+  text-decoration: none;
+  transition: color 0.15s ease;
+}
+
+.login-foot-link:hover,
+.login-register-row a:hover {
+  color: var(--app-primary);
+}
+
+/* 注册引导行:登录方式区上方的一行小字 */
+.login-register-row {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+  margin: 0 0 14px;
+  color: var(--app-muted);
+  font-size: 12px;
+}
+
 .login-options :deep(.el-checkbox__label) {
   color: var(--app-muted);
   font-size: 11px;

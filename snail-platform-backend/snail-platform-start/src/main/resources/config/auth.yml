@@ -24,6 +24,16 @@ snail:
       # 允许抓取的来源网段,默认只放环回;跨机部署显式加 Prometheus 服务器网段,别填 0.0.0.0/0
       allowed-cidrs: ${SNAIL_METRICS_ALLOWED_CIDRS:127.0.0.0/8,::1/128}
   auth:
+    forgot-password:
+      # 忘记密码自助找回总开关(手机号/邮箱两通道),默认关闭,部署方按需开启;
+      # false 时四端点报"功能未开放",且登录页经 /system/auth/options 收到 false 后隐藏"忘记密码?"入口。
+      # 方案:docs/开发计划_功能开关体系.md
+      enabled: ${SNAIL_AUTH_FORGOT_PASSWORD_ENABLED:false}
+    register:
+      # 开放注册总开关,默认关闭,部署方按需开启;
+      # false 时注册两端点报"功能未开放",且登录页经 /system/auth/options 收到 false 后隐藏"注册新账号"入口。
+      # 方案:docs/开发计划_功能开关体系.md
+      enabled: ${SNAIL_AUTH_REGISTER_ENABLED:false}
     sms-login:
       # 短信登录总开关,灰度/回滚用;false 时短信三端点报"功能未开放"
       enabled: ${SNAIL_AUTH_SMS_LOGIN_ENABLED:true}

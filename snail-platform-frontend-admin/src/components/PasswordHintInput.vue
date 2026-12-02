@@ -8,10 +8,12 @@ const props = withDefaults(defineProps<{
   modelValue?: string;
   placeholder?: string;
   autocomplete?: string;
+  size?: 'large' | 'default' | 'small';
 }>(), {
   modelValue: '',
   placeholder: '8-20 位，四类字符全含',
   autocomplete: 'new-password',
+  size: 'default',
 });
 const emit = defineEmits<{ (e: 'update:modelValue', value: string): void }>();
 
@@ -65,9 +67,17 @@ function onHintFocusOut(event: FocusEvent): void {
       v-model="value"
       type="password"
       show-password
+      :size="size"
       :autocomplete="autocomplete"
       :placeholder="placeholder"
     >
+      <!-- 透传 prefix:登录类页面惯用图标前缀(锁形),与明文切换眼睛同排 -->
+      <template
+        v-if="$slots.prefix"
+        #prefix
+      >
+        <slot name="prefix"></slot>
+      </template>
       <!-- 透传 suffix:调用方可把生成/复制等图标动作嵌进输入框内,与明文切换眼睛同排 -->
       <template
         v-if="$slots.suffix"

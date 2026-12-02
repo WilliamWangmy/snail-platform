@@ -9,10 +9,10 @@
       <text class="subtitle">AI 时代的全能开发者综合平台</text>
     </view>
 
-    <!-- 双模分段 Tab -->
+    <!-- 双模分段 Tab:短信登录开关关闭即隐藏对应 tab -->
     <view class="tabs">
       <text class="tab" :class="{ on: mode === 'pwd' }" @click="switchMode('pwd')">密码登录</text>
-      <text class="tab" :class="{ on: mode === 'sms' }" @click="switchMode('sms')">短信登录</text>
+      <text v-if="smsEnabled" class="tab" :class="{ on: mode === 'sms' }" @click="switchMode('sms')">短信登录</text>
     </view>
 
     <!-- 密码登录 -->
@@ -65,7 +65,7 @@
           </view>
           <text class="remember-text">记住账号</text>
         </view>
-        <text class="forgot" @click="hint('请联系管理员在后台重置密码')">忘记密码？</text>
+        <text v-if="forgotEnabled" class="forgot" @click="hint('请联系管理员在后台重置密码')">忘记密码？</text>
       </view>
 
       <view class="btn-primary" :class="{ loading: submitting }" @click="onPwdLogin">
@@ -171,7 +171,7 @@ import { onMounted } from 'vue';
 import { onUnload } from '@dcloudio/uni-app';
 import { reactive, ref } from 'vue';
 import { useToast } from 'wot-design-uni';
-import { isSmsAccountsResult, type SmsAccountOption } from '@/api/auth';
+import { fetchLoginOptions, isSmsAccountsResult, type SmsAccountOption } from '@/api/auth';
 import { useAuthStore } from '@/stores/auth';
 
 /** 记住的是账号名而非登录态(与 admin 同口径)。 */
@@ -194,12 +194,25 @@ const smsForm = reactive({ phone: '', captchaCode: '', smsCode: '' });
 
 const placeholderStyle = 'color: #b4b2a9';
 
+/** 登录页开关:忘记密码关闭即隐藏"忘记密码?"提示,短信登录关闭即隐藏短信 tab。
+ *  忘记密码后端默认关闭,降级初值同为关闭;短信登录默认开启,降级初值保持开启。 */
+const forgotEnabled = ref(false);
+const smsEnabled = ref(true);
+
 onMounted(() => {
   const remembered = uni.getStorageSync(REMEMBER_KEY) as string;
   if (remembered) {
     pwdForm.username = remembered;
     remember.value = true;
   }
+  fetchLoginOptions()
+    .then((options) => {
+      forgotEnabled.value = options.forgotPasswordEnabled;
+      smsEnabled.value = options.smsLoginEnabled;
+    })
+    .catch(() => {
+      /* 端点不可达不拦:保持降级初值(忘记密码关/短信开),交由后端各端点的"功能未开放"闸兜底 */
+    });
   refreshCaptcha().catch(() =>
     toast.show({ msg: '验证码加载失败，请检查网络', iconName: 'error' }),
   );
@@ -335,6 +348,8 @@ function afterLogin(passwordChangeRequired: boolean): void {
 /* ------------------------- 公共 ------------------------- */
 
 function switchMode(target: 'pwd' | 'sms'): void {
+  // 短信登录开关关闭时拒绝切到短信 tab,避免进入一个必然失败的表单
+  if (target === 'sms' && !smsEnabled.value) return;
   mode.value = target;
 }
 

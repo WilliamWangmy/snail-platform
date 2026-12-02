@@ -3,8 +3,8 @@ import { useRoute, useRouter } from 'vue-router';
 import { ElMessage, type FormInstance, type FormRules } from 'element-plus';
 import {
   fetchCaptcha,
+  fetchLoginOptions,
   fetchOAuthAuthorize,
-  fetchOAuthOptions,
   isSmsAccountsResult,
   loginBySms,
   OAUTH_REDIRECT_KEY,
@@ -143,13 +143,6 @@ export function useLogin(
     }
   }
 
-  /** 切登录方式:换一张新图形码,避免上个表单里已提交过的码被复用。 */
-  async function switchMode(next: LoginMode): Promise<void> {
-    if (mode.value === next) return;
-    mode.value = next;
-    await refreshCaptcha();
-  }
-
   /** 发送短信验证码:人机闸(图形码)在先,发送成功后旧图形码即作废。 */
   async function sendSmsCode(): Promise<void> {
     if (!captcha.value || countdown.value > 0) return;
@@ -257,17 +250,34 @@ export function useLogin(
 
   /** 开放的第三方来源;加载失败按空处理,只隐藏入口行,不阻塞密码/短信登录。 */
   const oauthSources = ref<OAuthSource[]>([]);
+  /** 登录页三开关:忘记密码/注册关闭即隐藏对应入口,短信登录关闭即隐藏手机登录切换。
+   *  后端默认关闭这两项,故降级初值同为关闭;options 端点缺席(旧后端)时入口隐藏,不阻塞主登录方式。 */
+  const forgotPasswordEnabled = ref(false);
+  const registerEnabled = ref(false);
+  const smsLoginEnabled = ref(true);
   /** 正在整页跳转:防重复点击把同一个 state 发两次。 */
   const oauthRedirecting = ref(false);
 
-  /** 第三方入口与密码/短信登录无耦合,挂载时异步拉取,失败不影响主登录方式。 */
+  /** 统一开关与第三方入口无耦合,挂载时异步拉取,失败按降级口径处理,不影响主登录方式。 */
   onMounted(async () => {
     try {
-      oauthSources.value = await fetchOAuthOptions();
+      const options = await fetchLoginOptions();
+      smsLoginEnabled.value = options.smsLoginEnabled;
+      forgotPasswordEnabled.value = options.forgotPasswordEnabled;
+      registerEnabled.value = options.registerEnabled;
+      oauthSources.value = options.oauthSources;
     } catch {
       oauthSources.value = [];
     }
   });
+
+  /** 切登录方式:目标端被开关关闭时拒绝切换,避免进入一个必然失败的表单。 */
+  async function switchMode(next: LoginMode): Promise<void> {
+    if (next === 'sms' && !smsLoginEnabled.value) return;
+    if (mode.value === next) return;
+    mode.value = next;
+    await refreshCaptcha();
+  }
 
   /**
    * 发起第三方扫码登录:先记下站内跳转目标(回调页成功后回跳),再拿授权页地址整页跳转;
@@ -314,6 +324,9 @@ export function useLogin(
     sendSmsCode,
     pickAccount,
     onPickDialogClosed,
+    forgotPasswordEnabled,
+    registerEnabled,
+    smsLoginEnabled,
     oauthSources,
     startOAuth,
     refreshCaptcha,

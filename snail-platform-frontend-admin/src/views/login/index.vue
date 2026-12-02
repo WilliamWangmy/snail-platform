@@ -32,6 +32,9 @@ const {
   sendSmsCode,
   pickAccount,
   onPickDialogClosed,
+  forgotPasswordEnabled,
+  registerEnabled,
+  smsLoginEnabled,
   oauthSources,
   startOAuth,
   refreshCaptcha,
@@ -61,15 +64,17 @@ function onForceChangeClosed(): void {
 const OAUTH_LABELS: Record<string, string> = { dingtalk: '钉钉', feishu: '飞书', wecom: '企业微信' };
 const OAUTH_ICONS: Record<string, string> = { dingtalk: 'zap', feishu: 'send', wecom: 'chat' };
 
-/** 其他登录方式:手机登录切换双模;第三方入口仅渲染后端返回的开放来源(空则整行只剩手机登录)。 */
+/** 其他登录方式:手机登录切换双模(短信登录开关关闭即隐藏);第三方入口仅渲染后端返回的开放来源(空则整行只剩手机登录)。 */
 const otherMethods = computed(() => [
-  {
-    key: 'sms',
-    label: mode.value === 'sms' ? '手机登录中' : '手机登录',
-    icon: 'phone',
-    active: mode.value === 'sms',
-    action: () => void switchMode('sms'),
-  },
+  ...(smsLoginEnabled.value
+    ? [{
+        key: 'sms',
+        label: mode.value === 'sms' ? '手机登录中' : '手机登录',
+        icon: 'phone',
+        active: mode.value === 'sms',
+        action: () => void switchMode('sms'),
+      }]
+    : []),
   ...oauthSources.value.map((source) => ({
     key: source,
     label: OAUTH_LABELS[source] ?? source,
@@ -260,7 +265,13 @@ function accountInitial(name: string): string {
             <ElCheckbox v-model="remember">
               记住账号
             </ElCheckbox>
-            <span>SSL 加密传输</span>
+            <RouterLink
+              v-if="forgotPasswordEnabled"
+              class="login-foot-link"
+              to="/forgot-password"
+            >
+              忘记密码？
+            </RouterLink>
           </div>
 
           <ElButton
@@ -399,10 +410,27 @@ function accountInitial(name: string): string {
           </ElButton>
         </ElForm>
 
-        <div class="login-divider">
+        <!-- 开放注册开关关闭即隐藏整行:注册页本身另有守卫,直敲 URL 进不去 -->
+        <div
+          v-if="registerEnabled"
+          class="login-register-row"
+        >
+          <span>还没有账号？</span>
+          <RouterLink to="/register">
+            注册新账号
+          </RouterLink>
+        </div>
+
+        <div
+          v-if="otherMethods.length > 0"
+          class="login-divider"
+        >
           <span>其他登录方式</span>
         </div>
-        <div class="login-methods">
+        <div
+          v-if="otherMethods.length > 0"
+          class="login-methods"
+        >
           <button
             v-for="item in otherMethods"
             :key="item.key"

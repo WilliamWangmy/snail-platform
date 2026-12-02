@@ -20,8 +20,32 @@ public class SnailAuthProperties {
     /** 短信登录配置 */
     private final SmsLogin smsLogin = new SmsLogin();
 
+    /** 忘记密码自助找回配置 */
+    private final ForgotPassword forgotPassword = new ForgotPassword();
+
+    /** 开放注册配置 */
+    private final Register register = new Register();
+
     /** 第三方扫码登录(钉钉/飞书/企业微信)配置 */
     private final Oauth oauth = new Oauth();
+
+    /** 忘记密码自助找回 */
+    @Getter
+    @Setter
+    public static class ForgotPassword {
+
+        /** 总开关,默认关闭(部署方按需开启);false 时忘记密码三端点报"功能未开放" */
+        private boolean enabled = false;
+    }
+
+    /** 开放注册 */
+    @Getter
+    @Setter
+    public static class Register {
+
+        /** 总开关,默认关闭(部署方按需开启);false 时注册两端点报"功能未开放" */
+        private boolean enabled = false;
+    }
 
     /** 短信登录 */
     @Getter

@@ -12,6 +12,20 @@ const routes: RouteRecordRaw[] = [
     meta: { public: true, title: '登录' },
   },
   {
+    // 忘记密码:手机号/邮箱两通道自助找回,验证码一次一用,重置成功后旧会话全部吊销
+    path: '/forgot-password',
+    name: 'forgot-password',
+    component: () => import('@/views/login/ForgotPasswordView.vue'),
+    meta: { public: true, title: '找回密码' },
+  },
+  {
+    // 开放注册:登录名自填+短信核验手机号,注册成功归属默认租户,免审核直接登录
+    path: '/register',
+    name: 'register',
+    component: () => import('@/views/login/RegisterView.vue'),
+    meta: { public: true, title: '注册' },
+  },
+  {
     // 第三方扫码回调页:厂商回跳带 code/state 落在这里,与登录页无共享状态
     path: '/oauth-callback/:source',
     name: 'oauth-callback',
@@ -67,7 +81,7 @@ const routes: RouteRecordRaw[] = [
 ];
 
 const router = createRouter({
-  history: createWebHistory(),
+  history: createWebHistory(import.meta.env.BASE_URL),
   routes,
   scrollBehavior: () => ({ top: 0 }),
 });

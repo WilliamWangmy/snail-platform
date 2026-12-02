@@ -51,12 +51,18 @@ public class SnailSecurityConfig {
 
     /** 认证入口白名单;登录相关窄开口,别扩 */
     private static final String[] AUTH_WHITELIST = {
+            // 登录页统一开关(短信登录/忘记密码/注册三总开关与第三方开放来源):登录页未认证就要读,入白名单
+            "/system/auth/options",
             "/system/auth/captcha",
             "/system/auth/login",
             // 短信三端点与第三方扫码端点同为认证入口:方法级 permitAll 不被 HTTP 授权层感知,必须在此放行
             "/system/auth/sms-captcha",
             "/system/auth/login-sms",
             "/system/auth/login-sms/pick",
+            // 忘记密码(手机/邮箱发码+重置)与开放注册同为无登录态的认证入口:方法级 permitAll
+            // 不被 HTTP 授权层感知,必须在此放行;端点自身有图形验证码/短信码与限流闸兜底
+            "/system/auth/forgot-password/**",
+            "/system/auth/register/**",
             "/system/auth/oauth/**",
             // Prometheus 抓取端点:服务端定时拉取不带 JWT,不进白名单则恒 401(方案_Prometheus监控接入.md §2.3)。
             // 白名单只解决"JWT 链不管它",真正的暴露面由 MetricsScrapeFilter 收:来源网段 + Basic 凭证缺一即 401(B10-01)。
@@ -119,10 +125,13 @@ public class SnailSecurityConfig {
                         // 一条覆盖全部方法即可:GET 一条是冗余的白名单分裂,保持单点便于审计
                         .requestMatchers(whitelist.toArray(String[]::new)).permitAll()
                         .anyRequest().authenticated())
-                .addFilterBefore(new MetricsScrapeFilter(properties.getMetrics(), clientIpResolver),
-                        SnailAuthFilter.class)
                 .addFilterBefore(new SnailAuthFilter(jwtTokenService, authorityProviders, loginUserProviders, heartbeats),
                         UsernamePasswordAuthenticationFilter.class)
+                // 参照类必须在调用前已登记 order:HttpSecurity 只在 addFilter* 当时把新过滤器的类名与其 order
+                // 写进 FilterOrderRegistration,所以拿 SnailAuthFilter 当锚点的两条只能排在它后面,否则启动即抛
+                // 「does not have a registered order」。链的最终次序按 order 数值排,与调用先后无关。
+                .addFilterBefore(new MetricsScrapeFilter(properties.getMetrics(), clientIpResolver),
+                        SnailAuthFilter.class)
                 .addFilterAfter(new ForcePasswordChangeFilter(), SnailAuthFilter.class)
                 .exceptionHandling(handling -> handling
                         .authenticationEntryPoint((request, response, ex) ->

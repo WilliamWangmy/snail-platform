@@ -59,6 +59,19 @@ export function fetchCaptcha(): Promise<Captcha> {
   return get<Captcha>('/system/auth/captcha');
 }
 
+/** 登录页统一开关:/system/auth/options 一次下发,登录页按值渲染入口(false 即隐藏)。 */
+export interface LoginOptions {
+  smsLoginEnabled: boolean;
+  forgotPasswordEnabled: boolean;
+  registerEnabled: boolean;
+  oauthSources: OAuthSource[];
+}
+
+/** 登录页统一开关端点;端点缺席(旧后端)由调用方降级为"全开 + 无第三方",不阻塞登录。 */
+export function fetchLoginOptions(): Promise<LoginOptions> {
+  return get<LoginOptions>('/system/auth/options');
+}
+
 export function login(payload: LoginPayload): Promise<LoginResult> {
   // 登录端坐标显式自报:后端缺省也是 admin,显式传不依赖缺省口径,分端统计不受后端契约变动影响
   return post<LoginResult>('/system/auth/login', { ...payload, scene: 'admin' });
@@ -176,4 +189,72 @@ export function loginByOauth(payload: OAuthLoginPayload): Promise<LoginResult | 
 /** 选定租户账号换正式令牌:pickKey 一次一用,失败须重走扫码。 */
 export function pickOauthAccount(payload: SmsPickPayload): Promise<LoginResult> {
   return post<LoginResult>('/system/auth/oauth/pick', payload);
+}
+
+/* ------------------------- 忘记密码(手机号/邮箱找回) ------------------------- */
+
+/** 忘记密码找回通道:phone=短信验证码到手机号;email=邮件验证码到邮箱。 */
+export type ForgotChannel = 'phone' | 'email';
+
+export interface ForgotEmailCodePayload {
+  email: string;
+  captchaKey: string;
+  captchaCode: string;
+}
+
+export interface ForgotResetPayload {
+  channel: ForgotChannel;
+  /** channel=phone 时为手机号,channel=email 时为邮箱。 */
+  target: string;
+  code: string;
+  newPassword: string;
+  confirmPassword: string;
+}
+
+/** 发码不回显命中与否(后端防枚举统一口径):发送失败文案由 http 拦截器弹出。 */
+export function sendForgotPasswordSmsCode(payload: SmsCaptchaPayload): Promise<void> {
+  return post<void>('/system/auth/forgot-password/sms-code', payload);
+}
+
+export function sendForgotPasswordEmailCode(payload: ForgotEmailCodePayload): Promise<void> {
+  return post<void>('/system/auth/forgot-password/email-code', payload);
+}
+
+export interface ForgotVerifyPayload {
+  channel: ForgotChannel;
+  /** channel=phone 时为手机号,channel=email 时为邮箱。 */
+  target: string;
+  code: string;
+}
+
+/** 验证码预检(第一步):只比对不核销,通过后再展示设置新密码界面。 */
+export function verifyForgotPasswordCode(payload: ForgotVerifyPayload): Promise<void> {
+  return post<void>('/system/auth/forgot-password/verify-code', payload);
+}
+
+/** 验码重置(第二步):验证码一次一用,成功后旧会话全部吊销,需重新登录。 */
+export function resetPasswordByForgot(payload: ForgotResetPayload): Promise<void> {
+  return post<void>('/system/auth/forgot-password/reset', payload);
+}
+
+/* ------------------------- 开放注册 ------------------------- */
+
+export interface RegisterPayload {
+  username: string;
+  nickname: string;
+  phone: string;
+  email: string;
+  password: string;
+  confirmPassword: string;
+  smsCode: string;
+}
+
+/** 注册手机验证码:后端不预检占用,占用校验在注册提交步。 */
+export function sendRegisterSmsCode(payload: SmsCaptchaPayload): Promise<void> {
+  return post<void>('/system/auth/register/sms-code', payload);
+}
+
+/** 注册成功即归属默认租户、状态正常免审核,可直接登录。 */
+export function registerAccount(payload: RegisterPayload): Promise<void> {
+  return post<void>('/system/auth/register', payload);
 }

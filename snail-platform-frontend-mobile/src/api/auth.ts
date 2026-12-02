@@ -6,6 +6,18 @@ export function fetchCaptcha(): Promise<Captcha> {
   return get<Captcha>('/system/auth/captcha');
 }
 
+/** 登录页统一开关:/system/auth/options 一次下发,按值渲染入口(false 即隐藏)。 */
+export interface LoginOptions {
+  smsLoginEnabled: boolean;
+  forgotPasswordEnabled: boolean;
+  registerEnabled: boolean;
+}
+
+/** 登录页统一开关端点;端点缺席(旧后端)由调用方降级为"全开",不阻塞登录。 */
+export function fetchLoginOptions(): Promise<LoginOptions> {
+  return get<LoginOptions>('/system/auth/options');
+}
+
 export function login(payload: LoginPayload): Promise<LoginResult> {
   // 登录端坐标:后端缺省按 admin 记账,移动端必须显式自报,否则流水分端全错
   return post<LoginResult>('/system/auth/login', { ...payload, scene: 'app' });
