@@ -62,14 +62,15 @@ const statusFilter = ref<number | ''>('');
 const tenantMap = ref(new Map<number, TenantVO>());
 const tenantOptions = computed(() => [...tenantMap.value.values()]);
 
-/** 平台侧把租户整表拉齐(200/页循环翻页),列表与筛选才有名称可显;失败静默,列降级显示 #ID。 */
+/** 平台侧把租户整表拉齐(200/页循环翻页),列表与筛选才有名称可显;
+ *  silent:多租户关闭时租户接口整体不注册(404),失败静默,列降级显示 #ID。 */
 async function loadTenants(): Promise<void> {
   if (!isPlatform.value) return;
   const map = new Map<number, TenantVO>();
   let pageNo = 1;
   try {
     for (;;) {
-      const page = await pageTenants({ pageNum: pageNo, pageSize: 200 });
+      const page = await pageTenants({ pageNum: pageNo, pageSize: 200 }, { silent: true });
       page.rows.forEach((item) => map.set(item.tenantId, item));
       if (page.rows.length === 0 || map.size >= page.total) break;
       pageNo += 1;

@@ -5,6 +5,13 @@ import { clearToken, getToken } from '@/utils/token';
 import router from '@/router';
 import { resetMenuRoutes } from '@/router/menuRoutes';
 
+/** 静默请求:失败不弹全局错误提示,由调用方自行兜底(401 登录过期仍照常处理)。 */
+declare module 'axios' {
+  export interface AxiosRequestConfig {
+    silent?: boolean;
+  }
+}
+
 /** 业务失败统一异常:code 为后端信封码,400 校验/401 未认证/403 无权限/500 服务端。 */
 export class ApiError extends Error {
   readonly code: number;
@@ -35,18 +42,19 @@ http.interceptors.response.use(
     if (response.config.responseType === 'blob') return response;
     const body = response.data as Envelope<unknown>;
     if (body.code !== 0) {
-      report(body.code, body.message);
+      report(body.code, body.message, response.config.silent === true);
       return Promise.reject(new ApiError(body.code, body.message));
     }
     return response;
   },
   async (error: AxiosError<Envelope<unknown>>) => {
+    const silent = error.config?.silent === true;
     const body = await envelopeOf(error);
     if (body && typeof body.code === 'number') {
-      report(body.code, body.message);
+      report(body.code, body.message, silent);
       return Promise.reject(new ApiError(body.code, body.message));
     }
-    ElMessage.error('网络异常，请稍后重试');
+    if (!silent) ElMessage.error('网络异常，请稍后重试');
     return Promise.reject(new ApiError(-1, '网络异常，请稍后重试'));
   },
 );
@@ -71,7 +79,7 @@ async function envelopeOf(error: AxiosError<Envelope<unknown>>): Promise<Envelop
 /** 并发多个请求同时 401 时只提示与跳转一次 */
 let redirecting = false;
 
-function report(code: number, message: string): void {
+function report(code: number, message: string, silent = false): void {
   const onLoginPage = window.location.pathname.startsWith('/login');
   if (code === 401 && !onLoginPage) {
     clearToken();
@@ -86,7 +94,7 @@ function report(code: number, message: string): void {
     }
     return;
   }
-  ElMessage.error(message || '请求失败');
+  if (!silent) ElMessage.error(message || '请求失败');
 }
 
 /** 去掉空值,避免把 pageSize=undefined 之类拼进查询串。 */
@@ -99,8 +107,8 @@ function prune(params?: object): Record<string, unknown> | undefined {
   return result;
 }
 
-export async function get<T>(url: string, params?: object): Promise<T> {
-  const response = await http.get<Envelope<T>>(url, { params: prune(params) });
+export async function get<T>(url: string, params?: object, opts?: { silent?: boolean }): Promise<T> {
+  const response = await http.get<Envelope<T>>(url, { params: prune(params), ...opts });
   return response.data.data;
 }
 

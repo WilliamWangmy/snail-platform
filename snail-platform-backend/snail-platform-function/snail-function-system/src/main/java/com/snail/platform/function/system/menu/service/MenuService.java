@@ -114,6 +114,10 @@ public class MenuService {
         List<MenuNodeVO> roots = new ArrayList<>();
         for (SysMenu menu : all) {
             MenuNodeVO node = nodes.get(menu.getMenuId());
+            // 被剪枝的节点(多租户关闭时的租户管理枝)不进树,与 RoleMenuService 的挂树口径一致
+            if (node == null) {
+                continue;
+            }
             MenuNodeVO parent = menu.getParentId() == null ? null : nodes.get(menu.getParentId());
             // 取不到父的三种情形(本就无父 / 父已被删 / parentId 自指的脏数据)同按根层收口
             if (parent != null && !Objects.equals(parent.menuId(), node.menuId())) {

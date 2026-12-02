@@ -148,9 +148,10 @@ export interface StorageUsageVO {
   fileCount: number;
 }
 
-/** 平台面跨租户检索(sys_tenant 在租户拦截 ignore 清单),新租户排在最前。 */
-export function pageTenants(query: TenantQuery): Promise<PageResult<TenantVO>> {
-  return get<PageResult<TenantVO>>('/system/tenant/page', query);
+/** 平台面跨租户检索(sys_tenant 在租户拦截 ignore 清单),新租户排在最前。
+ *  opts.silent:多租户关闭时本接口整体不注册(404),下拉场景调用方自会兜底,不该弹全局错误。 */
+export function pageTenants(query: TenantQuery, opts?: { silent?: boolean }): Promise<PageResult<TenantVO>> {
+  return get<PageResult<TenantVO>>('/system/tenant/page', query, opts);
 }
 
 /** 租户详情(五系统开关/存储配额随行):详情抽屉与修改回显共用,权限同列表读面 */
