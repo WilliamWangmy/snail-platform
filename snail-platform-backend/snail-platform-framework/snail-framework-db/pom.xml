@@ -54,5 +54,12 @@
             <artifactId>flyway-mysql</artifactId>
             <scope>runtime</scope>
         </dependency>
+
+        <!-- 租户处理器单测:纯 JUnit,不起 Spring 容器 -->
+        <dependency>
+            <groupId>org.springframework.boot</groupId>
+            <artifactId>spring-boot-starter-test</artifactId>
+            <scope>test</scope>
+        </dependency>
     </dependencies>
 </project>

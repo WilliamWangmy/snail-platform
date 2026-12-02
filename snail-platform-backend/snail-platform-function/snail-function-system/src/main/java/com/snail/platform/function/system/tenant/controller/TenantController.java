@@ -19,6 +19,7 @@ import jakarta.validation.constraints.Min;
 import jakarta.validation.constraints.NotBlank;
 import jakarta.validation.constraints.Pattern;
 import jakarta.validation.constraints.Size;
+import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.validation.annotation.Validated;
 import org.springframework.web.bind.annotation.GetMapping;
@@ -33,9 +34,12 @@ import org.springframework.web.bind.annotation.RestController;
 /**
  * 职责:平台侧租户管理入口——列表、开通、资料修改、停用/启用;不提供删除(销户是运维动作,页面不给入口)。
  * 上游:平台管理端;下游:TenantService。四个端点全挂 platform:tenant:* 权限码,仅有平台角色显式授权者可达。
+ * 多租户关闭(snail.db.tenant.enabled=false)时整个入口不注册,/system/tenant/** 自然 404;
+ * platform:tenant:list 权限码仍保留——平台文件等平台面功能复用该码,权限体系不随开关收口。
  */
 @Tag(name = "租户管理")
 @Validated
+@ConditionalOnProperty(name = "snail.db.tenant.enabled", havingValue = "true", matchIfMissing = false)
 @RestController
 @RequestMapping("/system/tenant")
 public class TenantController {

@@ -54,6 +54,8 @@ snail:
       secret-key: ${SNAIL_S3_SK:Admin@12345}
   db:
     tenant:
+      # 多租户总开关,默认 false(单租户形态);true 按租户过滤,过滤恒为租户上下文,租户管理接口与菜单开放。启动级配置,切换需重启
+      enabled: ${SNAIL_TENANT_ENABLED:false}
       # 租户过滤豁免清单：平台级表、纯关系表、只增日志表；口径详见 docs/system-business-design.md
       ignore-tables:
         - sys_tenant

@@ -2,6 +2,7 @@ package com.snail.platform.function.system.menu.service;
 
 import com.baomidou.mybatisplus.core.toolkit.Wrappers;
 import com.snail.platform.framework.core.exception.BizException;
+import com.snail.platform.framework.db.SnailDbProperties;
 import com.snail.platform.function.system.menu.dto.MenuCreateRequest;
 import com.snail.platform.function.system.menu.dto.MenuNodeVO;
 import com.snail.platform.function.system.menu.dto.MenuUpdateRequest;
@@ -81,10 +82,18 @@ public class MenuService {
     /** 缓存失效出口:写路径统一走编程式提交后失效,不再用 @CacheEvict 提前清 */
     private final CacheEvictor cacheEvictor;
 
-    public MenuService(SysMenuMapper menuMapper, SysRoleMenuMapper roleMenuMapper, CacheEvictor cacheEvictor) {
+    /** db 配置:多租户开关在此读,单租户形态下租户管理菜单整枝不出现在配置树 */
+    private final SnailDbProperties dbProperties;
+
+    /** 租户管理菜单的权限码前缀:多租户关闭时整枝隐藏(全库口径:仅租户管理枝挂此码) */
+    private static final String TENANT_PERM_PREFIX = "platform:tenant:";
+
+    public MenuService(SysMenuMapper menuMapper, SysRoleMenuMapper roleMenuMapper, CacheEvictor cacheEvictor,
+                       SnailDbProperties dbProperties) {
         this.menuMapper = menuMapper;
         this.roleMenuMapper = roleMenuMapper;
         this.cacheEvictor = cacheEvictor;
+        this.dbProperties = dbProperties;
     }
 
     /** 全量目录树(含平台面与停用节点),平台管理页配置用;树体量有限,不分页 */
@@ -93,9 +102,13 @@ public class MenuService {
         List<SysMenu> all = menuMapper.selectList(Wrappers.<SysMenu>lambdaQuery()
                 .orderByAsc(SysMenu::getSort).orderByAsc(SysMenu::getMenuId));
         // 平台配置面要看全量:停用链不剪(剪了就没法在原地把它改回启用),按钮也照列,与 currentRoutes 的口径相反
+        // 唯一例外:多租户关闭时租户管理整枝剪掉——功能入口已收口,配置树里留着只会诱导建出不可用的页面
         // 两遍走:先摊平成 ID->节点,再挂 children,顺序直接继承查询的 sort 升序
         Map<Long, MenuNodeVO> nodes = new LinkedHashMap<>();
         for (SysMenu menu : all) {
+            if (tenantManagementMenu(menu)) {
+                continue;
+            }
             nodes.put(menu.getMenuId(), MenuNodeVO.of(menu));
         }
         List<MenuNodeVO> roots = new ArrayList<>();
@@ -110,6 +123,17 @@ public class MenuService {
             }
         }
         return roots;
+    }
+
+    /**
+     * 多租户关闭时需要整枝隐藏的菜单:平台面挂 platform:tenant:* 权限码的租户管理枝。
+     * 判定口径与 RoleMenuService 一致;多租户开启时恒为 false,零影响。
+     */
+    private boolean tenantManagementMenu(SysMenu menu) {
+        return !dbProperties.getTenant().isEnabled()
+                && Integer.valueOf(SCOPE_PLATFORM).equals(menu.getScope())
+                && menu.getPermCode() != null
+                && menu.getPermCode().startsWith(TENANT_PERM_PREFIX);
     }
 
     /**

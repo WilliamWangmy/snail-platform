@@ -25,6 +25,14 @@ public class SnailDbProperties {
     @Setter
     public static class Tenant {
 
+        /**
+         * 多租户总开关,默认 false(单租户形态为缺省部署形态,多租户部署显式开启):
+         * true 按租户过滤,上下文缺失 fail-fast;
+         * false 过滤条件固定为租户 1(平台自身),不依赖 DB 默认值,
+         * 租户管理接口与菜单由各功能模块按本开关自行收口。启动级配置,切换需重启。
+         */
+        private boolean enabled = false;
+
         /** 不参与租户过滤的表名清单,小写,如 sys_tenant、sys_login_log */
         private List<String> ignoreTables = new ArrayList<>();
     }

@@ -3,6 +3,7 @@ package com.snail.platform.function.system.role.service;
 import com.baomidou.mybatisplus.core.toolkit.Wrappers;
 import com.snail.platform.framework.core.context.LoginUserContextHolder;
 import com.snail.platform.framework.core.exception.BizException;
+import com.snail.platform.framework.db.SnailDbProperties;
 import com.snail.platform.framework.security.authority.AuthorityChecker;
 import com.snail.platform.function.system.menu.entity.SysMenu;
 import com.snail.platform.function.system.menu.entity.SysRoleMenu;
@@ -74,6 +75,9 @@ public class RoleMenuService {
     /** 归属面:租户 */
     private static final int SCOPE_TENANT = 2;
 
+    /** 租户管理菜单的权限码前缀:多租户关闭时整枝隐藏(全库口径:仅租户管理枝挂此码) */
+    private static final String TENANT_PERM_PREFIX = "platform:tenant:";
+
     /** 角色表读,授权前确认角色存在 */
     private final SysRoleMapper roleMapper;
 
@@ -92,15 +96,20 @@ public class RoleMenuService {
     /** 授权链的码集尺子:提交的菜单带出哪些权限码、操作者自己有哪些码,都由它算 */
     private final UserPermissionService userPermissionService;
 
+    /** db 配置:多租户开关在此读,单租户形态下租户管理菜单整枝不下发 */
+    private final SnailDbProperties dbProperties;
+
     public RoleMenuService(SysRoleMapper roleMapper, SysUserRoleMapper userRoleMapper,
                            SysRoleMenuMapper roleMenuMapper, SysMenuMapper menuMapper,
-                           CacheEvictor cacheEvictor, UserPermissionService userPermissionService) {
+                           CacheEvictor cacheEvictor, UserPermissionService userPermissionService,
+                           SnailDbProperties dbProperties) {
         this.roleMapper = roleMapper;
         this.userRoleMapper = userRoleMapper;
         this.roleMenuMapper = roleMenuMapper;
         this.menuMapper = menuMapper;
         this.cacheEvictor = cacheEvictor;
         this.userPermissionService = userPermissionService;
+        this.dbProperties = dbProperties;
     }
 
     /**
@@ -144,6 +153,10 @@ public class RoleMenuService {
         Set<Long> selected = new LinkedHashSet<>();
         for (SysMenu menu : all) {
             if (!activeIds.contains(menu.getMenuId())) {
+                continue;
+            }
+            // 多租户关闭时租户管理整枝不进 selected:导航不显示,父链补入也无从把它带回来
+            if (tenantManagementMenu(menu)) {
                 continue;
             }
             // 语义 A 的导航侧落点:超管吞掉租户面全部菜单,平台面仍只认下面的显式授权行
@@ -199,6 +212,19 @@ public class RoleMenuService {
         return roots;
     }
 
+    /**
+     * 多租户关闭(snail.db.tenant.enabled=false)时需要整枝隐藏的菜单:
+     * 平台面(scope=1)挂 platform:tenant:* 权限码的租户管理枝(目录 200 及其按钮 2001/2002)。
+     * 全库口径核实:仅租户管理枝挂此码,平台文件等复用 platform:tenant:list 的接口不受菜单剪枝影响;
+     * 多租户开启时本判定恒为 false,零影响。
+     */
+    private boolean tenantManagementMenu(SysMenu menu) {
+        return !dbProperties.getTenant().isEnabled()
+                && Integer.valueOf(SCOPE_PLATFORM).equals(menu.getScope())
+                && menu.getPermCode() != null
+                && menu.getPermCode().startsWith(TENANT_PERM_PREFIX);
+    }
+
     /** 角色授权树:平台面仅对持 platform:role:assign-menu 者可见;checked 反映当前授权行 */
     public List<RoleMenuNodeVO> roleMenuTree(Long roleId) {
         requireRole(roleId);
@@ -214,6 +240,10 @@ public class RoleMenuService {
         for (SysMenu menu : all) {
             // 无平台码时平台面菜单连节点都不建:授权树不显示,也就无从勾选
             if (!platformVisible && Integer.valueOf(SCOPE_PLATFORM).equals(menu.getScope())) {
+                continue;
+            }
+            // 多租户关闭时租户管理枝同样不建节点:勾选一个不可用的页面没有意义
+            if (tenantManagementMenu(menu)) {
                 continue;
             }
             nodes.put(menu.getMenuId(), RoleMenuNodeVO.of(menu, granted.contains(menu.getMenuId())));
