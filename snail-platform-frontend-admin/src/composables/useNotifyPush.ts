@@ -1,4 +1,5 @@
 import { getToken } from '@/utils/token';
+import { API_BASE } from '@/api/http';
 
 /**
  * 站内消息实时推送(SSE)订阅:fetch 流式读取 + 自实现断线重连。
@@ -69,7 +70,7 @@ export function useNotifyPush(options: NotifyPushOptions = {}) {
     if (!running) return;
     controller = new AbortController();
     try {
-      const response = await fetch('/system/notify/subscribe', {
+      const response = await fetch(`${API_BASE}/system/notify/subscribe`, {
         headers: { Authorization: `Bearer ${getToken()}` },
         signal: controller.signal,
       });

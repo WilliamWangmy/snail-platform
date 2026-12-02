@@ -31,12 +31,23 @@ function onUnauthorized(): void {
   } catch {
     /* ignore */
   }
-  if (window.location.pathname.startsWith('/login')) return;
-  const target = window.location.pathname + window.location.search;
-  window.location.assign(`/login?redirect=${encodeURIComponent(target)}`);
+  if (window.location.pathname.startsWith(`${import.meta.env.BASE_URL}login`)) return;
+  // redirect 的口径与路由侧一致:不含 base 的站内路径,登录页拿去 router.push
+  const base = import.meta.env.BASE_URL;
+  const { pathname, search } = window.location;
+  const target = `${pathname.startsWith(base) ? `/${pathname.slice(base.length)}` : pathname}${search}`;
+  window.location.assign(`${base}login?redirect=${encodeURIComponent(target)}`);
 }
 
-/** 大屏保持零依赖:不用 axios,fetch 直出。请求 /system 前缀,由 Vite 代理转发后端。 */
+/** 后端接口前缀：运行时 public/config.js 优先（改它不用重打产物），其次构建期 VITE_API_BASE，最后同源 /api。 */
+function resolveApiBase(): string {
+  const runtime = (window as unknown as { __SNAIL_CONFIG__?: { apiBase?: string } }).__SNAIL_CONFIG__?.apiBase;
+  return (runtime ?? '').trim() || import.meta.env.VITE_API_BASE || '/api';
+}
+
+export const API_BASE = resolveApiBase();
+
+/** 大屏保持零依赖:不用 axios,fetch 直出。请求形如 /api/system/**,由网关或 dev 的 Vite proxy 剥前缀转发。 */
 async function request<T>(method: 'GET' | 'POST', url: string, body?: unknown): Promise<T> {
   const headers: Record<string, string> = { Accept: 'application/json' };
   const token = getToken();
@@ -45,7 +56,7 @@ async function request<T>(method: 'GET' | 'POST', url: string, body?: unknown): 
 
   let envelope: Envelope<unknown> | undefined;
   try {
-    const response = await fetch(url, {
+    const response = await fetch(`${API_BASE}${url}`, {
       method,
       headers,
       body: body === undefined ? undefined : JSON.stringify(body),

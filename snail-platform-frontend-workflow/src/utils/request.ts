@@ -54,10 +54,14 @@ function showError(message: string): void {
 /** 清空登录态并跳登录页（携带回跳地址） */
 function redirectToLogin(): void {
   removeItem(STORAGE_KEY_TOKEN);
+  // BASE_URL 以 / 结尾:同域子路径部署下裸 '/login' 会跳到站点根(管理端),必须挂 base
+  const base = import.meta.env.BASE_URL;
+  const loginPath = `${base}login`;
   const { pathname, search } = window.location;
-  if (!pathname.startsWith('/login')) {
-    const redirect = encodeURIComponent(pathname + search);
-    window.location.href = `/login?redirect=${redirect}`;
+  if (!pathname.startsWith(loginPath)) {
+    // redirect 的语义与路由守卫一致:不含 base 的站内路径,登录页拿去 router.push
+    const routePath = pathname.startsWith(base) ? `/${pathname.slice(base.length)}` : pathname;
+    window.location.href = `${loginPath}?redirect=${encodeURIComponent(routePath + search)}`;
   }
 }
 

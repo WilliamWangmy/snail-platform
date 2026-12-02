@@ -24,6 +24,7 @@ import {
   MODEL_VIEW,
   TIANDITU_KEY,
   createTiandituImagery,
+  siteAsset,
 } from '@/config/tianditu';
 import MapToolbar from '@/components/MapToolbar.vue';
 
@@ -44,7 +45,7 @@ let rafId = 0;
 const ZONE_LAYERS = [
   {
     key: 'no-fly',
-    url: '/forbid-zone.json',
+    url: siteAsset('/forbid-zone.json'),
     name: '禁飞区',
     extrude: {
       min: 9000,
@@ -55,7 +56,7 @@ const ZONE_LAYERS = [
   },
   {
     key: 'fly-ok',
-    url: '/flyable-zone.json',
+    url: siteAsset('/flyable-zone.json'),
     name: '适飞区',
     extrude: {
       min: 4000,
@@ -145,7 +146,7 @@ onMounted(async () => {
   // 加载成都行政区 GeoJSON（public/510100-area.geojson），默认隐藏。
   // 不贴地（clampToGround: false），改为立体挤出多面体，呈现 3D 楼块效果
   try {
-    const dataSource = await GeoJsonDataSource.load('/510100-area.geojson', {
+    const dataSource = await GeoJsonDataSource.load(siteAsset('/510100-area.geojson'), {
       fill: Color.fromCssColorString('rgba(34, 211, 238, 0.30)'),
       stroke: Color.fromCssColorString('#22d3ee'),
       strokeWidth: 1,

@@ -7,6 +7,8 @@
   </head>
   <body>
     <div id="app"></div>
+    <!-- 运行时部署配置(后端接口前缀),同步脚本先于 module 执行;服务器上改 public/config.js 即可生效 -->
+    <script src="%BASE_URL%config.js"></script>
     <script type="module" src="/src/main.ts"></script>
   </body>
 </html>

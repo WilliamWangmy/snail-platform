@@ -16,8 +16,13 @@ export class ApiError extends Error {
   }
 }
 
+/** 后端接口前缀:构建期由 vite.config.ts 注入——.env.production / .env.local 配了 VITE_API_BASE
+ * 用配置值,没配用 vite.config.ts 的 DEFAULT_CONFIG.apiBase(默认 '/api')。
+ * 导出给唯一例外 useNotifyPush 的同一条 SSE fetch 复用,免得两个出口各读一次环境。 */
+export const API_BASE = import.meta.env.VITE_API_BASE || '/api';
+
 /** 全平台唯一 axios 出口:业务代码不得自建实例或直用 fetch。 */
-const http = axios.create({ timeout: 20000 });
+const http = axios.create({ baseURL: API_BASE, timeout: 20000 });
 
 http.interceptors.request.use((config) => {
   const token = getToken();

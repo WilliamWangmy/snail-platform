@@ -16,6 +16,16 @@ import { Credit, UrlTemplateImageryProvider } from 'cesium';
  */
 export const TIANDITU_KEY: string = import.meta.env.VITE_TIANDITU_KEY ?? '';
 
+/**
+ * 站内绝对路径挂到部署 base 下：同域子路径部署（/dashboard/）时,
+ * public 里的 '/3dtiles/...' 会指到站点根（管理端）而不是本端目录。
+ * 已经是绝对 URL 或相对路径的原样返回。
+ */
+export function siteAsset(path: string): string {
+  if (!path.startsWith('/')) return path;
+  return `${import.meta.env.BASE_URL}${path.slice(1)}`;
+}
+
 /** 地图初始视角配置（经纬度中心点 + 相机高度） */
 export interface MapCenter {
   /** 经度（十进制度） */
@@ -39,8 +49,7 @@ export const MAP_CENTER: MapCenter = {
 };
 
 /** 3D 模型入口（3D Tiles 的 tileset.json），换地标时改 VITE_MODEL_URL 指向新目录即可 */
-export const MODEL_URL: string =
-  import.meta.env.VITE_MODEL_URL ?? '/3dtiles/tileset.json';
+export const MODEL_URL: string = siteAsset(import.meta.env.VITE_MODEL_URL ?? '/3dtiles/tileset.json');
 
 /** 3D 模型视角配置（开启"3D 模型"开关时相机飞到的固定机位） */
 export interface ModelView {

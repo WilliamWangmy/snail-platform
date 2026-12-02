@@ -1,4 +1,4 @@
-import { defineConfig } from 'vite';
+import { defineConfig, loadEnv } from 'vite';
 import vue from '@vitejs/plugin-vue';
 import { fileURLToPath, URL } from 'node:url';
 import { viteStaticCopy } from 'vite-plugin-static-copy';
@@ -9,41 +9,48 @@ import { viteStaticCopy } from 'vite-plugin-static-copy';
 // index.html 中的 window.CESIUM_BASE_URL 需与之保持一致。
 const cesiumSource = 'node_modules/cesium/Build/Cesium';
 
-export default defineConfig({
-  plugins: [
-    vue(),
-    viteStaticCopy({
-      targets: [
-        { src: `${cesiumSource}/Workers`, dest: 'cesium-assets' },
-        { src: `${cesiumSource}/ThirdParty`, dest: 'cesium-assets' },
-        { src: `${cesiumSource}/Assets`, dest: 'cesium-assets' },
-        { src: `${cesiumSource}/Widgets`, dest: 'cesium-assets' },
-      ],
-    }),
-  ],
-  resolve: {
-    alias: {
-      '@': fileURLToPath(new URL('./src', import.meta.url)),
-    },
-  },
-  define: {
-    // Cesium 内部代码依赖 process.env.BASE_URL
-    'process.env.BASE_URL': JSON.stringify('/'),
-  },
-  server: {
-    port: 8001,
-    strictPort: true,
-    proxy: {
-      // 认证接口与平台后端同源口径(/system/auth/*),经代理转发避免跨域;
-      // 目标为后端 start 模块端口,与管理端 vite 代理一致。
-      '/system': {
-        target: 'http://localhost:8080',
-        changeOrigin: true,
+export default defineConfig(({ mode }) => {
+  // index.html 里的 %BASE_URL% 由 Vite 内置的 htmlEnvHook 替换（dev 与 build 都生效），
+  // Cesium 基址与 config.js 的引用都靠它挂到部署前缀下。
+  const base = loadEnv(mode, process.cwd(), 'VITE_').VITE_BASE ?? '/';
+  return {
+    base,
+    plugins: [
+      vue(),
+      viteStaticCopy({
+        targets: [
+          { src: `${cesiumSource}/Workers`, dest: 'cesium-assets' },
+          { src: `${cesiumSource}/ThirdParty`, dest: 'cesium-assets' },
+          { src: `${cesiumSource}/Assets`, dest: 'cesium-assets' },
+          { src: `${cesiumSource}/Widgets`, dest: 'cesium-assets' },
+        ],
+      }),
+    ],
+    resolve: {
+      alias: {
+        '@': fileURLToPath(new URL('./src', import.meta.url)),
       },
     },
-  },
-  build: {
-    target: 'es2022',
-    outDir: 'dist',
-  },
+    define: {
+      // Cesium 内部代码依赖 process.env.BASE_URL
+      'process.env.BASE_URL': JSON.stringify(base),
+    },
+    server: {
+      port: 8001,
+      strictPort: true,
+      proxy: {
+        // 与生产同口径:接口一律带 /api 前缀(见 public/config.js 与 nginx 的 /api 反代),
+        // dev 在这里剥掉前缀转发后端,目标为后端 start 模块端口。
+        '/api': {
+          target: 'http://localhost:8080',
+          changeOrigin: true,
+          rewrite: (path) => path.replace(/^\/api/, ''),
+        },
+      },
+    },
+    build: {
+      target: 'es2022',
+      outDir: 'dist',
+    },
+  };
 });

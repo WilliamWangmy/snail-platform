@@ -7,7 +7,7 @@ import { ssoCheckIn } from '@/api/auth';
  * 未匹配路径一律回大屏首页,保证登录后总有落点。
  */
 const router = createRouter({
-  history: createWebHistory(),
+  history: createWebHistory(import.meta.env.BASE_URL),
   routes: [
     {
       path: '/login',

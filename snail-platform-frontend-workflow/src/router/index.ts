@@ -15,7 +15,7 @@ import { ssoCheckIn } from '@/api/auth';
 import { useAuthStore } from '@/stores/auth';
 
 const router = createRouter({
-  history: createWebHistory(),
+  history: createWebHistory(import.meta.env.BASE_URL),
   routes,
 });
 

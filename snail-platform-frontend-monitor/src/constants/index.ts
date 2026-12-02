@@ -4,8 +4,14 @@ export const STORAGE_KEY_TOKEN = 'snail_monitor_token';
 export const STORAGE_KEY_THEME = 'snail_monitor_theme_v1';
 export const STORAGE_KEY_THEME_ADMIN = 'snail_admin_theme_v1';
 
-/** axios 实例 baseURL:dev 经 Vite proxy 直转后端,生产同域直发。 */
-export const API_BASE = '';
+/** 后端接口前缀：运行时 public/config.js 优先（改它不用重打产物），其次构建期 VITE_API_BASE，最后同源 /api。 */
+function resolveApiBase(): string {
+  const runtime = (window as unknown as { __SNAIL_CONFIG__?: { apiBase?: string } }).__SNAIL_CONFIG__?.apiBase;
+  return (runtime ?? '').trim() || import.meta.env.VITE_API_BASE || '/api';
+}
+
+/** axios 实例 baseURL：形如 /api/monitor/**，与网关把本端静态目录挂在 /monitor/ 不冲突。 */
+export const API_BASE = resolveApiBase();
 
 /** 请求超时(毫秒)。 */
 export const REQUEST_TIMEOUT = 20_000;

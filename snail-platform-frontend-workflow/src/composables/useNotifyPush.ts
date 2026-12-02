@@ -1,10 +1,10 @@
-import { STORAGE_KEY_TOKEN } from '@/constants';
+import { API_BASE, STORAGE_KEY_TOKEN } from '@/constants';
 import { getItem } from '@/utils/storage';
 
 /**
  * 站内消息实时推送(SSE)订阅:fetch 流式读取 + 自实现断线重连。
  * 与管理端 composables/useNotifyPush.ts 同构(两端无共享包,保持复制惯例),差异只有两点:
- * 订阅 URL 走 /api 代理前缀、令牌取自 storage 的 STORAGE_KEY_TOKEN。
+ * 订阅 URL 取 API_BASE(dev 形态即 /api 代理前缀)、令牌取自 storage 的 STORAGE_KEY_TOKEN。
  * 说明:本文件是流程端"业务请求走 request.ts"约定的唯一例外——SSE 是渐进式长响应,
  * axios 在浏览器端拿不到流,EventSource 又带不了 Authorization 头,只有原生 fetch 可行。
  * 事件口径:
@@ -73,7 +73,7 @@ export function useNotifyPush(options: NotifyPushOptions = {}) {
     controller = new AbortController();
     const token = getItem(STORAGE_KEY_TOKEN);
     try {
-      const response = await fetch('/api/system/notify/subscribe', {
+      const response = await fetch(`${API_BASE}/system/notify/subscribe`, {
         headers: token ? { Authorization: `Bearer ${token}` } : {},
         signal: controller.signal,
       });

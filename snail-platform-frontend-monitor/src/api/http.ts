@@ -2,6 +2,7 @@ import axios, { AxiosError, type AxiosResponse } from 'axios';
 import { ElMessage } from 'element-plus';
 import type { Envelope } from './types';
 import { clearToken, getToken } from '@/utils/token';
+import { API_BASE } from '@/constants';
 
 /** 业务失败统一异常:code 为后端信封码,400 校验/401 未认证/403 无权限/500 服务端。 */
 export class ApiError extends Error {
@@ -15,7 +16,7 @@ export class ApiError extends Error {
 }
 
 /** 全端唯一 axios 出口:单实例、Bearer 注入、信封剥壳、401 清会话跳登录(不 resetMenuRoutes——静态路由)。 */
-const http = axios.create({ timeout: 20000 });
+const http = axios.create({ baseURL: API_BASE, timeout: 20000 });
 
 http.interceptors.request.use((config) => {
   const token = getToken();
@@ -61,14 +62,19 @@ async function envelopeOf(error: AxiosError<Envelope<unknown>>): Promise<Envelop
 let redirecting = false;
 
 function report(code: number, message: string): void {
-  const onLoginPage = window.location.pathname.startsWith('/login');
+  // BASE_URL 以 / 结尾:同域子路径部署下裸 '/login' 会跳到站点根(管理端)
+  const base = import.meta.env.BASE_URL;
+  const loginPath = `${base}login`;
+  const onLoginPage = window.location.pathname.startsWith(loginPath);
   if (code === 401 && !onLoginPage) {
     clearToken();
     if (!redirecting) {
       redirecting = true;
       ElMessage.warning('登录已过期，请重新登录');
-      const target = window.location.pathname + window.location.search;
-      window.location.assign(`/login?redirect=${encodeURIComponent(target)}`);
+      // redirect 的口径与路由侧一致:不含 base 的站内路径,登录页拿去 router.push
+      const { pathname, search } = window.location;
+      const target = `${pathname.startsWith(base) ? `/${pathname.slice(base.length)}` : pathname}${search}`;
+      window.location.assign(`${loginPath}?redirect=${encodeURIComponent(target)}`);
     }
     return;
   }

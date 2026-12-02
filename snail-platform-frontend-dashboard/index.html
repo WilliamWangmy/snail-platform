@@ -5,13 +5,16 @@
     <meta name="viewport" content="width=device-width, initial-scale=1" />
     <title>snail-platform 数据大屏</title>
     <!-- Cesium 静态资源地址（Workers/Assets/Widgets），必须在 Cesium 模块加载前设置。
-         路径与 vite.config.ts 中 viteStaticCopy 的实际产物位置保持一致。 -->
+         路径与 vite.config.ts 中 viteStaticCopy 的实际产物位置保持一致；
+         %BASE_URL% 由 Vite 内置的 htmlEnvHook 按部署 base 替换（同域子路径必需）。 -->
     <script>
-      window.CESIUM_BASE_URL = '/cesium-assets/node_modules/cesium/Build/Cesium/';
+      window.CESIUM_BASE_URL = '%BASE_URL%cesium-assets/node_modules/cesium/Build/Cesium/';
     </script>
   </head>
   <body>
     <div id="app"></div>
+    <!-- 运行时部署配置(后端接口前缀),同步脚本先于 module 执行;服务器上改 public/config.js 即可生效 -->
+    <script src="%BASE_URL%config.js"></script>
     <script type="module" src="/src/main.ts"></script>
   </body>
 </html>
