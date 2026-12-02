@@ -19,6 +19,13 @@ logging:
 
 snail:
   security:
+    # 隧道链路的可信代理网段:公网访问走 Nginx(服务器) -> frps(:18080) -> frpc -> 本机后端,
+    # 后端在 TCP 层的直连对端永远是本机 frpc(127.0.0.1)。不登记环回网段,ClientIpResolver
+    # 就只认 remoteAddr,登录锁定/验证码限流/登录日志全部并进 127.0.0.1 一个桶(B1-03)。
+    # 伪造风险由两端兜死:Nginx 覆盖式写 X-Real-IP 与 X-Forwarded-For($remote_addr),
+    # resolver 再右往左取第一个不可信跳——即使上游误用追加式 XFF,客户端伪造的最左段也取不到。
+    # 独立部署环境用 SNAIL_SECURITY_TRUSTED_PROXIES 覆盖(如 prod 容器在 nginx 后填 172.17.0.1/32)。
+    trusted-proxies: ${SNAIL_SECURITY_TRUSTED_PROXIES:127.0.0.0/8,::1/128}
     jwt:
       # 开发占位密钥只住 dev profile;生产密钥必须由 SNAIL_JWT_SECRET 提供,共享配置无默认可漏。
       # 这串字面量在 JwtTokenService 的公开占位黑名单里:同值出现在 prod 一律拒绝启动,在 dev 只 warn(B1-01)

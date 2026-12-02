@@ -19,6 +19,7 @@ venv/
 application-local.yml
 logs/
 *.log
+out/
 
 # IDE
 .idea/
@@ -30,3 +31,5 @@ examples/
 
 # WorkBuddy 会话数据
 .workbuddy/
+**/.env.development
+**/.env.production

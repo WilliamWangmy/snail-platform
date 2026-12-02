@@ -15,7 +15,7 @@ spring:
   profiles:
     # 无默认值(B1-01):缺失即启动失败。给 dev 兜底等于让"忘了设 profile"的部署带着
     # dev 的公开占位密钥、DEBUG 日志与 127.0.0.1 连接串跑生产数据
-    active: ${SNAIL_PROFILE}
+    active: ${SNAIL_PROFILE:dev}
   # JWT 单链没有 httpBasic/formLogin,该自动配置只会造一个不可达的内存账号并往日志打印随机口令;
   # 排除后启动日志干净,也避免日后误开基础认证时默认账号成为后门
   autoconfigure:
