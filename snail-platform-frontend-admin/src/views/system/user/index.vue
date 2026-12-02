@@ -2,7 +2,7 @@
 /** 组件名与路由 meta.viewName 对应,多页签 KeepAlive include 依此缓存。 */
 defineOptions({ name: 'SystemUser' });
 import { computed, onMounted, reactive, ref, watch } from 'vue';
-import { ElMessage, ElMessageBox, ElTree, type FormInstance, type FormRules, type UploadRawFile, type UploadUserFile } from 'element-plus';
+import { ElMessage, ElMessageBox, ElTree, type FormInstance, type FormRules, type TreeNodeData, type UploadRawFile, type UploadUserFile } from 'element-plus';
 import dayjs from 'dayjs';
 import AppIcon from '@/components/AppIcon.vue';
 import { fetchOrgTree, type OrgNode } from '@/api/org';
@@ -49,9 +49,9 @@ const { rows, total, loading, pageNum, pageSize, refresh, search } = usePageList
 const treeRef = ref<InstanceType<typeof ElTree>>();
 const treeKeyword = ref('');
 
-/** 组织整棵已在内存,过滤走 ElTree 本地方法,不打后端 */
-function filterOrgNode(value: string, data: OrgNode): boolean {
-  return !value || data.name.includes(value);
+/** 组织整棵已在内存,过滤走 ElTree 本地方法,不打后端。形参类型由 ElTree 的 filter-node-method 定死 */
+function filterOrgNode(value: string, data: TreeNodeData): boolean {
+  return !value || (data as OrgNode).name.includes(value);
 }
 
 watch(treeKeyword, (value) => treeRef.value?.filter(value));
@@ -85,9 +85,9 @@ function avatarTone(username: string): string {
   return `av-${hash % 6}`;
 }
 
-/** 脚注回显当前目录;全路径标签用 loadOrgs 建好的映射 */
+/** 脚注回显当前目录;全路径标签用 loadOrgs 建好的映射。UserQuery.orgId 是三态,undefined 也算未选中 */
 const orgFootLabel = computed(() =>
-  query.orgId === null ? '全部组织' : orgLabels.value.get(query.orgId) ?? '所选组织',
+  query.orgId == null ? '全部组织' : orgLabels.value.get(query.orgId) ?? '所选组织',
 );
 
 const orgTree = ref<OrgNode[]>([]);
@@ -716,7 +716,7 @@ function formatTime(value: string | null): string {
                 inline-prompt
                 active-text="正常"
                 inactive-text="停用"
-                @change="toggleStatus(row)"
+                @change="toggleStatus(row as UserVO)"
               />
               <span
                 v-else

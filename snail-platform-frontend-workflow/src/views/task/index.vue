@@ -271,8 +271,9 @@ async function enrichDoneVisible(rows: WorkflowDoneVO[]): Promise<void> {
         }
         const steps = trace.steps;
         for (let index = steps.length - 1; index >= 0; index -= 1) {
-          if (steps[index].taskId === row.taskId) {
-            doneActions.value[row.taskId] = steps[index].action;
+          const step = steps[index];
+          if (step && step.taskId === row.taskId) {
+            doneActions.value[row.taskId] = step.action;
             return;
           }
         }
@@ -370,7 +371,8 @@ const doneStep = computed<WorkflowTraceStep | null>(() => {
   if (!current || activeKind.value !== 'done') return null;
   const steps = trace.value?.steps ?? [];
   for (let index = steps.length - 1; index >= 0; index -= 1) {
-    if (steps[index].taskId === current.taskId) return steps[index];
+    const step = steps[index];
+    if (step && step.taskId === current.taskId) return step;
   }
   return null;
 });
@@ -790,9 +792,9 @@ async function confirmTransfer(): Promise<void> {
                 <div class="cell-main">
                   <span
                     class="tile"
-                    :class="todoTile(scope.row).tone"
+                    :class="todoTile(scope.row as WorkflowTodoVO).tone"
                   >
-                    <AppIcon :name="todoTile(scope.row).icon" />
+                    <AppIcon :name="todoTile(scope.row as WorkflowTodoVO).icon" />
                   </span>
                   <div class="cell-copy">
                     <div class="cell-title">
@@ -881,21 +883,21 @@ async function confirmTransfer(): Promise<void> {
                     v-if="canHandle && !scope.row.claimed"
                     link
                     size="small"
-                    @click="openClaim(scope.row)"
+                    @click="openClaim(toView(scope.row as WorkflowTodoVO))"
                   >
                     <AppIcon name="check" />签收
                   </el-button>
                   <el-button
                     link
                     size="small"
-                    @click="openTask(scope.row, 'todo')"
+                    @click="openTask(scope.row as WorkflowTodoVO, 'todo')"
                   >
                     <AppIcon name="arrow-right" />处理
                   </el-button>
                   <el-dropdown
                     v-if="canHandle"
                     trigger="click"
-                    @command="command => handleTodoCommand(String(command), scope.row)"
+                    @command="(command: string) => handleTodoCommand(command, scope.row as WorkflowTodoVO)"
                   >
                     <button
                       class="icon-btn"
@@ -1059,10 +1061,10 @@ async function confirmTransfer(): Promise<void> {
               <template #default="scope">
                 <el-tag
                   class="status-tag"
-                  :class="doneResult(scope.row).cls"
+                  :class="doneResult(scope.row as WorkflowDoneVO).cls"
                   disable-transitions
                 >
-                  {{ doneResult(scope.row).label }}
+                  {{ doneResult(scope.row as WorkflowDoneVO).label }}
                 </el-tag>
               </template>
             </el-table-column>
@@ -1095,7 +1097,7 @@ async function confirmTransfer(): Promise<void> {
                   <el-button
                     link
                     size="small"
-                    @click="openTask(scope.row, 'done')"
+                    @click="openTask(scope.row as WorkflowDoneVO, 'done')"
                   >
                     <AppIcon name="eye" />查看
                   </el-button>

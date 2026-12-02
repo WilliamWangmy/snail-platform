@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, ref } from 'vue';
+import { ref } from 'vue';
 import { useRouter } from 'vue-router';
 import { ElMessage } from 'element-plus';
 
@@ -24,8 +24,6 @@ const previewVisible = ref(false);
 const previewVersion = ref<number | null>(null);
 const previewXml = ref('');
 const previewLoading = ref(false);
-
-const currentVersion = computed(() => model.value?.deployedVersion ?? null);
 
 async function open(target: WorkflowModelVO): Promise<void> {
   visible.value = true;

@@ -65,7 +65,8 @@ function flowStateClass(
   if (source === 'REJECTED') return 'trace-flow-rejected';
   if (target === 'ACTIVE') return 'trace-flow-active';
   if (source === 'WITHDRAWN' || target === 'WITHDRAWN') return 'trace-flow-withdrawn';
-  const sourceVisited = source === 'DONE' || source === 'REJECTED';
+  // source 为 REJECTED 时上面已提前返回,这里只认走到过的 DONE
+  const sourceVisited = source === 'DONE';
   const targetVisited = target === 'DONE' || target === 'REJECTED';
   return sourceVisited && targetVisited ? 'trace-flow-done' : '';
 }

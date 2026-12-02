@@ -190,6 +190,7 @@ function validateGatewayBranches(el: FlowElementLike, issues: ValidationIssue[])
   // 唯一出线不该带条件:引擎只在两条以上出线里挑,这条条件永远不会被判定（后端同口径拒绝发布）
   if (outgoings.length === 1 && String(el.businessObject.$type ?? '') === 'bpmn:ExclusiveGateway') {
     const only = outgoings[0];
+    if (!only) return;
     const onlyId = String(only.businessObject.id ?? '');
     if (onlyId !== defaultId && readCondition(only)) {
       issues.push({

@@ -122,7 +122,7 @@ const days = computed<DayBucket[]>(() => {
     const time = parseTime(value);
     if (Number.isNaN(time)) return null;
     const position = index.get(dateKey(new Date(time)));
-    return position == null ? null : buckets[position];
+    return position == null ? null : buckets[position] ?? null;
   };
 
   for (const item of started.value) {
@@ -189,12 +189,13 @@ const chart = computed(() => {
     .filter((_, i) => i % labelEvery === 0 || i === lastIndex);
 
   const peakIndex = points.reduce(
-    (best, point, i) => (point.started > points[best].started ? i : best),
+    (best, point, i) => (point.started > (points[best]?.started ?? 0) ? i : best),
     0
   );
   const peakPoint = points[peakIndex];
   const peakX = xOf(peakIndex);
   const peak =
+    peakPoint !== undefined &&
     peakPoint.started > 0
       ? {
           x: peakX,
