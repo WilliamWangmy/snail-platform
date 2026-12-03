@@ -1,5 +1,6 @@
 package com.snail.platform.function.monitor.datasource;
 
+import com.snail.platform.framework.core.util.SnailHttpUtils;
 import com.snail.platform.function.monitor.arthas.ArthasConsoleService;
 import com.snail.platform.function.monitor.config.MonitorProperties;
 import com.snail.platform.function.monitor.metric.MetricTickEvent;
@@ -9,8 +10,6 @@ import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
 import java.time.Duration;
 import java.time.LocalDateTime;
-import java.util.Base64;
-import java.nio.charset.StandardCharsets;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.context.event.EventListener;
@@ -112,13 +111,12 @@ public class DataSourceStatusService {
         try {
             HttpClient client = HttpClient.newBuilder().connectTimeout(Duration.ofMillis(2000)).build();
             HttpRequest.Builder request = HttpRequest.newBuilder()
-                    .uri(URI.create(stripTrailingSlash(baseUrl) + "/api/v1/status/buildinfo"))
+                    .uri(URI.create(SnailHttpUtils.stripTrailingSlash(baseUrl) + "/api/v1/status/buildinfo"))
                     .timeout(Duration.ofMillis(2000)).GET();
             String username = properties.getMetrics().getPrometheus().getUsername();
             if (username != null && !username.isBlank()) {
-                String auth = Base64.getEncoder().encodeToString((username + ":"
-                        + properties.getMetrics().getPrometheus().getPassword()).getBytes(StandardCharsets.UTF_8));
-                request.header("Authorization", "Basic " + auth);
+                request.header("Authorization", SnailHttpUtils.basicAuth(username,
+                        properties.getMetrics().getPrometheus().getPassword()));
             }
             HttpResponse<Void> response = client.send(request.build(), HttpResponse.BodyHandlers.discarding());
             long latencyMs = (System.nanoTime() - start) / 1_000_000;
@@ -146,7 +144,7 @@ public class DataSourceStatusService {
         try {
             HttpClient client = HttpClient.newBuilder().connectTimeout(Duration.ofMillis(2000)).build();
             HttpResponse<Void> response = client.send(HttpRequest.newBuilder()
-                            .uri(URI.create(stripTrailingSlash(baseUrl) + "/ready"))
+                            .uri(URI.create(SnailHttpUtils.stripTrailingSlash(baseUrl) + "/ready"))
                             .timeout(Duration.ofMillis(2000)).GET().build(),
                     HttpResponse.BodyHandlers.discarding());
             long latencyMs = (System.nanoTime() - start) / 1_000_000;
@@ -203,10 +201,6 @@ public class DataSourceStatusService {
         } catch (Exception e) {
             return "";
         }
-    }
-
-    private String stripTrailingSlash(String url) {
-        return url.endsWith("/") ? url.substring(0, url.length() - 1) : url;
     }
 
     private String truncate(String message) {

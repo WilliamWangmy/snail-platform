@@ -4,12 +4,12 @@ import cn.idev.excel.FastExcel;
 import cn.idev.excel.converters.string.StringStringConverter;
 import cn.idev.excel.metadata.data.WriteCellData;
 import cn.idev.excel.metadata.property.ExcelContentProperty;
+import com.snail.platform.framework.core.util.SnailDateFormats;
 import jakarta.servlet.http.HttpServletResponse;
 import java.io.IOException;
 import java.net.URLEncoder;
 import java.nio.charset.StandardCharsets;
 import java.time.LocalDateTime;
-import java.time.format.DateTimeFormatter;
 import java.util.List;
 import java.util.regex.Pattern;
 
@@ -38,9 +38,6 @@ public final class ExcelExporter {
     /** sheet 名长度上限:Excel 规范 31 字符 */
     private static final int SHEET_NAME_LIMIT = 31;
 
-    /** 文件名时间戳口径,与前端展示解耦 */
-    private static final DateTimeFormatter FILE_STAMP = DateTimeFormatter.ofPattern("yyyyMMddHHmmss");
-
     private ExcelExporter() {
     }
 
@@ -51,7 +48,7 @@ public final class ExcelExporter {
      */
     public static <T> void write(HttpServletResponse response, String title,
                                  Class<T> headType, List<T> rows) throws IOException {
-        String fileName = title + "_" + LocalDateTime.now().format(FILE_STAMP) + ".xlsx";
+        String fileName = title + "_" + LocalDateTime.now().format(SnailDateFormats.FILE_STAMP) + ".xlsx";
         String encoded = URLEncoder.encode(fileName, StandardCharsets.UTF_8).replaceAll("\\+", "%20");
         response.setContentType(XLSX_MIME);
         response.setCharacterEncoding(StandardCharsets.UTF_8.name());

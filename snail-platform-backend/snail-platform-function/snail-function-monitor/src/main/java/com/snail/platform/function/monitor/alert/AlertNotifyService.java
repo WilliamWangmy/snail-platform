@@ -2,13 +2,13 @@ package com.snail.platform.function.monitor.alert;
 
 import com.snail.platform.framework.core.context.TenantContextHolder;
 import com.snail.platform.function.monitor.alert.dto.AlertDetailVO;
+import com.snail.platform.framework.core.util.SnailDateFormats;
 import com.snail.platform.function.monitor.alert.entity.SysMonitorAlert;
 import com.snail.platform.function.monitor.alert.entity.SysMonitorAlertRule;
 import com.snail.platform.function.monitor.alert.mapper.SysMonitorAlertMapper;
 import com.snail.platform.function.notify.api.NotifyApi;
 import com.snail.platform.function.system.api.UserBriefPort;
 import java.time.LocalDateTime;
-import java.time.format.DateTimeFormatter;
 import java.util.List;
 import java.util.Set;
 import org.slf4j.Logger;
@@ -35,8 +35,6 @@ public class AlertNotifyService {
 
     /** 运维角色 ID(V5 种子 monitor_ops) */
     private static final long OPS_ROLE_ID = 3L;
-
-    private static final DateTimeFormatter TIME_FMT = DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm:ss");
 
     private final NotifyApi notifyApi;
     private final UserBriefPort userBriefPort;
@@ -103,11 +101,11 @@ public class AlertNotifyService {
                 .append(" ").append(rule.getComparator())
                 .append(" ").append(rule.getThreshold()).append("\n");
         sb.append("当前值:").append(alert.getTriggerValue()).append("\n");
-        sb.append("首次触发:").append(alert.getFirstTime() == null ? "-" : alert.getFirstTime().format(TIME_FMT)).append("\n");
+        sb.append("首次触发:").append(alert.getFirstTime() == null ? "-" : alert.getFirstTime().format(SnailDateFormats.DATETIME)).append("\n");
         if ("恢复".equals(actionWord) && alert.getResolveTime() != null) {
-            sb.append("恢复时间:").append(alert.getResolveTime().format(TIME_FMT)).append("\n");
+            sb.append("恢复时间:").append(alert.getResolveTime().format(SnailDateFormats.DATETIME)).append("\n");
         } else {
-            sb.append("最近满足:").append(alert.getLastTime() == null ? "-" : alert.getLastTime().format(TIME_FMT)).append("\n");
+            sb.append("最近满足:").append(alert.getLastTime() == null ? "-" : alert.getLastTime().format(SnailDateFormats.DATETIME)).append("\n");
         }
         sb.append("告警 ID:").append(alert.getAlertId());
         return sb.toString();

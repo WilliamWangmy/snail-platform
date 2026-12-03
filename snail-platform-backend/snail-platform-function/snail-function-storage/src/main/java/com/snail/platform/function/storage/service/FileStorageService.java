@@ -8,6 +8,8 @@ import com.snail.platform.framework.core.context.LoginUserContextHolder;
 import com.snail.platform.framework.core.context.TenantContextHolder;
 import com.snail.platform.framework.core.exception.BizException;
 import com.snail.platform.framework.core.response.PageResult;
+import com.snail.platform.framework.core.util.SnailDateFormats;
+import com.snail.platform.framework.core.util.SnailFileNames;
 import com.snail.platform.framework.db.PageAssembler;
 import com.snail.platform.framework.storage.SnailStorageProperties;
 import com.snail.platform.framework.storage.StoragePort;
@@ -23,7 +25,6 @@ import com.snail.platform.function.system.role.mapper.SysUserRoleMapper;
 import com.snail.platform.function.system.role.service.UserPermissionService;
 import java.io.InputStream;
 import java.time.LocalDate;
-import java.time.format.DateTimeFormatter;
 import java.util.List;
 import java.util.Locale;
 import java.util.Objects;
@@ -53,12 +54,6 @@ public class FileStorageService {
 
     private static final Logger log = LoggerFactory.getLogger(FileStorageService.class);
 
-    /** 字节换算 MB 的基数 */
-    private static final long BYTES_PER_MB = 1024L * 1024L;
-
-    /** 对象键的月份段格式 */
-    private static final DateTimeFormatter KEY_MONTH = DateTimeFormatter.ofPattern("yyyyMM");
-
     /** 对象键分隔符 */
     private static final String KEY_SEPARATOR = "/";
 
@@ -67,15 +62,6 @@ public class FileStorageService {
 
     /** 扩展名分隔符 */
     private static final char EXT_SEPARATOR = '.';
-
-    /** 文件名最大长度,与 sys_file.file_name 列宽一致 */
-    private static final int FILE_NAME_MAX_LENGTH = 255;
-
-    /** 文件名非法段:路径分隔符与控制字符,清洗时统一替换 */
-    private static final Pattern ILLEGAL_NAME_CHARS = Pattern.compile("[\\\\/:*?\"<>|\\p{Cntrl}]");
-
-    /** 非法字符替换符 */
-    private static final String NAME_REPLACEMENT = "_";
 
     /** bizType 合法字符集:字母数字与 _ : - ,不放进查询与元数据的裸字符串垃圾场 */
     private static final Pattern BIZ_TYPE_PATTERN = Pattern.compile("[\\w:-]+");
@@ -107,7 +93,7 @@ public class FileStorageService {
     private static final Set<String> AVATAR_EXT_WHITELIST = Set.of("jpg", "jpeg", "png", "gif", "webp");
 
     /** 头像单文件上限:小图即可,避免头像拖垮列表渲染与带宽 */
-    private static final long AVATAR_MAX_BYTES = 2L * BYTES_PER_MB;
+    private static final long AVATAR_MAX_BYTES = 2L * SnailFileNames.BYTES_PER_MB;
 
     /** 写入端口缺席时的统一文案 */
     private static final String STORAGE_NOT_CONFIGURED = "文件存储未配置";
@@ -161,7 +147,7 @@ public class FileStorageService {
                 .map(ext -> ext.startsWith(EXT_LEADING_DOT) ? ext.substring(1) : ext)
                 .filter(ext -> !ext.isBlank())
                 .collect(Collectors.toUnmodifiableSet());
-        this.maxSizeBytes = (long) properties.getUpload().getMaxSizeMb() * BYTES_PER_MB;
+        this.maxSizeBytes = (long) properties.getUpload().getMaxSizeMb() * SnailFileNames.BYTES_PER_MB;
     }
 
     /**
@@ -415,24 +401,16 @@ public class FileStorageService {
         }
     }
 
-    /** 清洗文件名:去路径段(浏览器可能原样传全路径)、替换控制字符、保留尾段截断到列宽 */
+    /** 清洗文件名:通用规则走 SnailFileNames,空名拒绝留在本域(业务文案) */
     private String cleanFileName(String original) {
         if (original == null || original.isBlank()) {
             throw BizException.badRequest("上传文件名不能为空");
         }
-        String name = original;
-        int lastSlash = Math.max(name.lastIndexOf('/'), name.lastIndexOf('\\'));
-        if (lastSlash >= 0) {
-            name = name.substring(lastSlash + 1);
-        }
-        name = ILLEGAL_NAME_CHARS.matcher(name).replaceAll(NAME_REPLACEMENT).trim();
+        String name = SnailFileNames.sanitizeFileName(original);
         if (name.isBlank()) {
             throw BizException.badRequest("上传文件名不能为空");
         }
-        // 从尾段截断,保住扩展名
-        return name.length() > FILE_NAME_MAX_LENGTH
-                ? name.substring(name.length() - FILE_NAME_MAX_LENGTH)
-                : name;
+        return name;
     }
 
     /** 取小写无点扩展名;无扩展名返回 null(白名单自然拒绝) */
@@ -447,7 +425,7 @@ public class FileStorageService {
     /** 对象键:{tenantId}/{yyyyMM}/{uuid}.{ext}——隔离靠元数据表与接口层,键布局只方便人工排查 */
     private String storageKey(String ext) {
         Long tenantId = TenantContextHolder.get();
-        return tenantId + KEY_SEPARATOR + KEY_MONTH.format(LocalDate.now())
+        return tenantId + KEY_SEPARATOR + SnailDateFormats.MONTH.format(LocalDate.now())
                 + KEY_SEPARATOR + UUID.randomUUID() + EXT_LEADING_DOT + ext;
     }
 

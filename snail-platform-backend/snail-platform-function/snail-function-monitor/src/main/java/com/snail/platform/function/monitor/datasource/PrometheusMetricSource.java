@@ -1,5 +1,6 @@
 package com.snail.platform.function.monitor.datasource;
 
+import com.snail.platform.framework.core.util.SnailHttpUtils;
 import com.snail.platform.function.monitor.config.MonitorProperties;
 import com.snail.platform.function.monitor.metric.MetricKey;
 import java.net.URI;
@@ -190,9 +191,7 @@ public class PrometheusMetricSource implements MetricSource, DisposableBean {
             String username = properties.getMetrics().getPrometheus().getUsername();
             String password = properties.getMetrics().getPrometheus().getPassword();
             if (username != null && !username.isBlank()) {
-                String auth = java.util.Base64.getEncoder().encodeToString(
-                        (username + ":" + password).getBytes(StandardCharsets.UTF_8));
-                request.header("Authorization", "Basic " + auth);
+                request.header("Authorization", SnailHttpUtils.basicAuth(username, password));
             }
             java.net.http.HttpResponse<String> response =
                     client.send(request.build(), java.net.http.HttpResponse.BodyHandlers.ofString());

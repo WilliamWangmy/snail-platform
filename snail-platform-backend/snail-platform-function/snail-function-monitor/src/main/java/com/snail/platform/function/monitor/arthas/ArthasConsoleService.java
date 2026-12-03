@@ -1,16 +1,15 @@
 package com.snail.platform.function.monitor.arthas;
 
+import com.snail.platform.framework.core.util.SnailHttpUtils;
 import com.snail.platform.function.monitor.config.MonitorProperties;
 import com.snail.platform.function.monitor.metric.MetricTickEvent;
 import java.net.URI;
 import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
-import java.nio.charset.StandardCharsets;
 import java.time.Duration;
 import java.time.LocalDateTime;
 import java.util.ArrayList;
-import java.util.Base64;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -114,12 +113,11 @@ public class ArthasConsoleService {
         try {
             HttpClient client = HttpClient.newBuilder()
                     .connectTimeout(Duration.ofMillis(properties.getArthas().getTimeoutMs())).build();
-            String auth = Base64.getEncoder().encodeToString((properties.getArthas().getUsername() + ":"
-                    + properties.getArthas().getPassword()).getBytes(StandardCharsets.UTF_8));
             HttpResponse<String> response = client.send(HttpRequest.newBuilder()
-                            .uri(URI.create(stripTrailingSlash(base) + "/actuator/arthas"))
+                            .uri(URI.create(SnailHttpUtils.stripTrailingSlash(base) + "/actuator/arthas"))
                             .timeout(Duration.ofMillis(properties.getArthas().getTimeoutMs()))
-                            .header("Authorization", "Basic " + auth)
+                            .header("Authorization", SnailHttpUtils.basicAuth(
+                                    properties.getArthas().getUsername(), properties.getArthas().getPassword()))
                             .GET().build(),
                     HttpResponse.BodyHandlers.ofString());
             long latencyMs = (System.nanoTime() - start) / 1_000_000;
@@ -184,10 +182,6 @@ public class ArthasConsoleService {
         } catch (Exception e) {
             return "";
         }
-    }
-
-    private String stripTrailingSlash(String url) {
-        return url.endsWith("/") ? url.substring(0, url.length() - 1) : url;
     }
 
     private String truncate(String message) {

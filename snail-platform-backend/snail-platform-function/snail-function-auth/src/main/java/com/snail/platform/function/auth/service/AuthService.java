@@ -9,6 +9,7 @@ import com.snail.platform.framework.core.context.LoginUser;
 import com.snail.platform.framework.core.context.LoginUserContextHolder;
 import com.snail.platform.framework.core.context.TenantContextHolder;
 import com.snail.platform.framework.core.exception.BizException;
+import com.snail.platform.framework.core.util.SnailDateFormats;
 import com.snail.platform.framework.core.web.ClientIpResolver;
 import com.snail.platform.framework.security.token.JwtTokenService;
 import com.snail.platform.framework.security.token.SnailPrincipal;
@@ -41,7 +42,6 @@ import com.snail.platform.function.system.user.mapper.SysUserIdentityMapper;
 import jakarta.servlet.http.HttpServletRequest;
 import java.time.Duration;
 import java.time.LocalDateTime;
-import java.time.format.DateTimeFormatter;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
@@ -99,9 +99,6 @@ public class AuthService {
 
     /** pick 成功后登录日志里的路径标注 */
     private static final String PICK_NOTE = "(选择租户)";
-
-    /** 日活跃统计键的日期段格式:snail:stat:active:{tenantId}:{yyyyMMdd} */
-    private static final DateTimeFormatter STAT_DAY = DateTimeFormatter.ofPattern("yyyyMMdd");
 
     /** 日活跃统计键的过期窗口:48h(跨天余量,过期即昨日数据自然退场) */
     private static final Duration STAT_ACTIVE_TTL = Duration.ofHours(48);
@@ -960,7 +957,7 @@ public class AuthService {
             // 分端登录用户:永久 SET,读侧 SCARD/mobile=SUNION 合并
             redisTemplate.opsForSet().add(SnailRedisKeys.statLogin(tenantId, scene), member);
             // 分端日活跃:日键 SET + 48h TTL,预留展示位,本期详情不主推
-            String activeKey = SnailRedisKeys.statActive(tenantId, STAT_DAY.format(LocalDateTime.now()));
+            String activeKey = SnailRedisKeys.statActive(tenantId, SnailDateFormats.DAY.format(LocalDateTime.now()));
             redisTemplate.opsForSet().add(activeKey, member);
             redisTemplate.expire(activeKey, STAT_ACTIVE_TTL);
         } catch (RuntimeException e) {
