@@ -42,7 +42,7 @@
 | --- | --- |
 | 日志的持久化、查询、导出 | `snail-function-system` 的 log 子域（`DbOperLogSink` / `OperLogService`） |
 | traceId 的生成与 MDC 写入 | `snail-framework-core` 的 `TraceFilter` |
-| 登录日志 | `snail-function-auth`（独立的 `sys_login_log` 链路） |
+| 登录日志 | 写入在 `snail-function-auth`（`AuthService`），查询/导出在 `snail-function-system`（独立的 `sys_login_log` 链路） |
 | 审计列的自动填充 | `snail-framework-db` |
 
 ## 在平台中的位置
@@ -112,7 +112,7 @@ com.snail.platform.framework.log
   `password, newPassword, oldPassword, rawPassword, adminPassword, phone, mobile, contactPhone,
   idCard, idNumber, bankCard, captchaCode`；
 - 命中键的字符串值替换为 `******`；
-- 直接扫原文而非反解析对象；值只吃连续非引号字符，含转义引号的异常形态整体替换，不产生半脱敏；
+- 直接扫原文而非反解析对象；值按转义感知形态整体吞掉，含转义引号、反斜杠等异常形态不产生半脱敏残留；
 - 新增敏感字段只改 `SENSITIVE_KEYS` 一处。
 
 ## 详细设计：按类
@@ -154,9 +154,10 @@ public void export(OperLogQuery query, HttpServletResponse response) throws IOEx
 
 ## 验证手段
 
-- [`SensitiveDataMaskerTest`](../../snail-platform-start/src/test/java/com/snail/platform/framework/SensitiveDataMaskerTest.java)：
-  名单命中、大小写、非子串、转义值等脱敏口径；
-- `OperLogFlowTest`：写操作留痕落库、异步可见性、导出留痕与导出文件；
+- 本模块无独立单测；
+- 留痕/脱敏链路由业务侧覆盖：登录日志写入（`snail-function-auth` 的 `AuthService`）、
+  操作日志落库（`DbOperLogSink`）、导出留痕（`OperLogController` / `LoginLogController` /
+  `FileController` 等端点标注 `@OperLog(businessType = EXPORT)`）；
 - 全量回归：在 `snail-platform-backend` 执行 `mvn test`。
 
 ## 已知边界与注意事项

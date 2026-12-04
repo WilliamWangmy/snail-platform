@@ -56,7 +56,7 @@ public class OperLogAspect implements DisposableBean {
     /** error_msg 列宽,超长截断 */
     private static final int ERROR_MSG_LIMIT = 2000;
 
-    /** param/result 列宽上限,超长截断为大出参占位——审计宁缺内容不缺记录 */
+    /** param/result 列宽上限,超长截断(理由见类注释) */
     private static final int PARAM_RESULT_LIMIT = 4000;
 
     /** normalize 递归深度上限:自引用集合(list.add(list))不做防护会栈溢出在写操作主链上 */
@@ -177,7 +177,7 @@ public class OperLogAspect implements DisposableBean {
         });
     }
 
-    /** 列宽截断:null 直通,超长以省略号占位——param/result 落库失败等于审计永久丢失,宁截不丢 */
+    /** 列宽截断:null 直通,超长以省略号占位 */
     private static String truncate(String value, int limit) {
         if (value == null || value.length() <= limit) {
             return value;
