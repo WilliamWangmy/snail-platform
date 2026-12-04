@@ -2,7 +2,7 @@ package com.snail.platform.framework.redis;
 
 /**
  * 职责:Redis 键名的唯一收口处——前缀与键段格式全平台单点,业务侧不手拼裸键。
- * 口径:全部键以 snail: 开头;认证/限频段为 snail:auth:*,在线会话段为 snail:online:*。
+ * 口径:全部键以 snail: 开头;认证/限频段为 snail:auth:*,在线会话段为 snail:online:*,统计段为 snail:stat:*。
  * 上游:各业务组件;下游:Valkey。
  */
 public final class SnailRedisKeys {

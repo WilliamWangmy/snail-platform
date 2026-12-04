@@ -10,7 +10,7 @@ import org.springframework.stereotype.Component;
  * 职责:通用计数锁定器——"N 次失败锁 M 分钟"这类暴力防护的唯一实现;
  * INCR 与挂窗口用 Lua 打包原子执行,首个请求进程死掉也不会留下永不过期的计数键
  * (修正逐条 increment+expire 的非原子竞态)。
- * 上游:auth 登录失败计数、自助改密失败计数;下游:Valkey。
+ * 上游:auth 登录失败计数、验证码限频(图形/短信/邮件)、OAuth 发码限频、自助改密失败计数;下游:Valkey。
  * 口径:键由调用方经 SnailRedisKeys 组合;计数只存 Valkey,锁定是运行态不落表。
  */
 @Component

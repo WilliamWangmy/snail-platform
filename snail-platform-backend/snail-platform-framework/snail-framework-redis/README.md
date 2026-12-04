@@ -42,16 +42,17 @@ Redis（Lettuce）接入与无状态服务所需的最小共享状态：键名�
 ## 在平台中的位置
 
 ```
-LoginFailGuard / CaptchaService / ProfileService
-        │  失败计数
+LoginFailGuard / CaptchaService / SmsCaptchaService / MailCaptchaService / ProfileService
+        │  失败计数 / 限频桶
         ▼
 SnailRateGuard ──Lua(INCR + PEXPIRE)──▶ Valkey / Redis
         ▲
         │  键名
-SnailRedisKeys ──▶ snail:auth:* / snail:online:*
+SnailRedisKeys ──▶ snail:auth:* / snail:online:* / snail:stat:*
 
 OnlineSessionService ──▶ snail:online:{tenantId}:{userId}
                       └─ snail:online:idx:{tenantId}
+TenantService(统计读) ──▶ snail:stat:login:{tenantId}:{scene}
 ```
 
 ## 包结构
@@ -67,7 +68,7 @@ com.snail.platform.framework.redis
 ### 键名收口
 
 - 全平台键前缀 `snail:`；
-- 认证/限频段 `snail:auth:*`，在线会话段 `snail:online:*`；
+- 认证/限频段 `snail:auth:*`，在线会话段 `snail:online:*`，统计段 `snail:stat:*`；
 - 当前键：
 
 | 常量 / 方法 | 形态 | 用途 |
@@ -75,6 +76,8 @@ com.snail.platform.framework.redis
 | `PROFILE_PWD_FAIL` | `snail:auth:profile-fail:{userId}` | 自助改密失败计数 |
 | `ONLINE` / `online(tenantId, userId)` | `snail:online:{tenantId}:{userId}` | 在线会话详情 |
 | `ONLINE_INDEX` / `onlineIndex(tenantId)` | `snail:online:idx:{tenantId}` | 租户在线会话索引（SET，成员为用户 ID） |
+| `STAT_LOGIN` / `statLogin(tenantId, scene)` | `snail:stat:login:{tenantId}:{scene}` | 分端登录用户统计（永久 SET，键丢失由登录日志 lazy 回填） |
+| `STAT_ACTIVE` / `statActive(tenantId, day)` | `snail:stat:active:{tenantId}:{yyyyMMdd}` | 分端日活跃统计（SET，48h 过期） |
 
 业务侧不允许手拼裸键；新增键段只改本类。
 
@@ -115,8 +118,9 @@ rateGuard.clear(key);
 ## 验证手段
 
 - 本模块无独立单测；
-- 行为由 start 侧流程测试覆盖：`SelfSecurityFlowTest` 覆盖自助改密 5 次锁 10 分钟与在线会话可见/强制下线，
-  `LoginFlowTest` / `AuthSessionFlowTest` 覆盖登录态与令牌失效；
+- 行为由业务侧覆盖：登录失败锁定（`LoginFailGuard`）、验证码限频（`CaptchaService` /
+  `SmsCaptchaService` / `MailCaptchaService`）、OAuth 发码限频（`AuthService`）、
+  自助改密锁定（`ProfileService`）、在线会话与分端统计（`OnlineSessionService` / `TenantService`）；
 - 全量回归：在 `snail-platform-backend` 执行 `mvn test`（需要可连的 Valkey）。
 
 ## 已知边界与注意事项
