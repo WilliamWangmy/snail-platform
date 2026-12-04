@@ -21,7 +21,7 @@ import java.util.regex.Pattern;
  * 写出失败(响应已提交一半)不吞——异常交给全局处理器记应用日志,浏览器侧拿到残缺文件自担重试。
  * 公式注入(CSV Injection 对 xlsx 同样成立):单元格文本以 = + - @ 制表符回车开头时,
  * Excel/WPS 打开即按公式执行(=HYPERLINK、DDE 等),导出数据里的用户可控字段是标准攻击面——
- * 全平台导出只走本出口,转义在这里做一次就全覆盖;命中即前置单引号强制按文本处理。
+ * 全平台导出只走本出口,转义由 {@link FormulaSafeStringConverter} 做一次就全覆盖。
  */
 public final class ExcelExporter {
 
@@ -62,8 +62,9 @@ public final class ExcelExporter {
     }
 
     /**
-     * 字符串单元格的公式注入转义:以 = + - @ 制表符回车开头的文本会被电子表格软件当公式求值,
-     * 前置单引号强制按文本处理。注册在本出口一次,全平台导出统一生效。
+     * 公式注入转义的落地处(攻击面见外层类注释):字符串单元格命中
+     * {@link ExcelExporter#FORMULA_PREFIX} 前缀特征即前置单引号,强制按文本处理;
+     * 注册在本出口一次,全平台导出统一生效。
      */
     static final class FormulaSafeStringConverter extends StringStringConverter {
 
