@@ -21,6 +21,7 @@ class StoragePortRegistryTest {
     /** 占位端口:作为切换后的当前写入后端 */
     private static final StoragePort S3 = new NoopPort();
 
+    /** 主路径:active 是当前写入后端,历史类型路由回自己的端口,未知类型不冒充 */
     @Test
     void activeIsWriteBackendAndHistoricalTypeKeepsItsOwnPort() {
         StoragePortRegistry registry = new StoragePortRegistry("s3", Map.of("sftp", SFTP, "s3", S3));
@@ -31,6 +32,7 @@ class StoragePortRegistryTest {
         assertTrue(registry.of("minio").isEmpty(), "未配置类型必须返回空,不能回退当前后端");
     }
 
+    /** type 为空:无写入端口,但已配置的历史端口仍可按类型取到 */
     @Test
     void disabledStorageHasNoActivePort() {
         StoragePortRegistry registry = new StoragePortRegistry(null, Map.of("sftp", SFTP));

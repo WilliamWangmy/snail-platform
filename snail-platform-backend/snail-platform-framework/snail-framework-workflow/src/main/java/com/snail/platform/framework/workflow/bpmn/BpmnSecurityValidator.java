@@ -93,8 +93,8 @@ public class BpmnSecurityValidator {
     /**
      * 允许的 Flowable 扩展属性:审批人绑定(单人/候选/抢签/会签)与面板业务标注。
      * 与前端 USER_TASK_FLOWABLE_ATTRS 一字不差(设计器是唯一合法生产方);
-     * bind Bean 類(delegateExpression/class/formKey)依然拒绝,表达式值仍过标量字符白名单。
-     * notifyType/ccUsers/ccGroups/actionButtons 目前由运行端待接入,先允许落库进引擎。
+     * bind Bean 类(delegateExpression/class/formKey)依然拒绝,表达式值仍过标量字符白名单。
+     * notifyType/ccUsers/ccGroups/actionButtons 由运行端 WorkflowNotifyService 消费(到达提醒/抄送/按钮)。
      */
     private static final Set<String> ALLOWED_FLOWABLE_ATTRIBUTES = Set.of(
             "assignee", "candidateGroups", "candidateUsers",

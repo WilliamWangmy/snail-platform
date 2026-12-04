@@ -76,7 +76,9 @@ com.snail.platform.framework.storage
 src/test/java/...
 ├── SftpStoragePortTest.java      SFTP 适配器单测（内嵌服务器）
 ├── SftpTestServer.java           内嵌 SFTP 夹具（随 test-jar 发布给 start 复用）
-└── StoragePortRegistryTest.java  注册表路由单测
+├── StoragePortRegistryTest.java  注册表路由单测
+├── StorageKeysTest.java          对象键安全闸门单测
+└── S3BucketNamesTest.java        桶名归一单测
 ```
 
 ## 整体设计
@@ -149,7 +151,7 @@ S3 完整性：endpoint、region、bucket、access-key、secret-key 全部必填
 
 | 配置键 | 默认值 | 说明 |
 | --- | --- | --- |
-| `snail.storage.type` | 空 | 后端类型：空/sftp/s3；空 = 整体关闭 |
+| `snail.storage.type` | `s3`（`config/storage.yml`） | 后端类型：空/sftp/s3；空 = 整体关闭；`s3` 而 S3 连接键缺失时拒绝启动 |
 | `snail.storage.sftp.host` | 无 | 主机；出现即要求配全 |
 | `snail.storage.sftp.port` | `22` | 端口 |
 | `snail.storage.sftp.username` | 无 | 登录用户 |
@@ -169,8 +171,8 @@ S3 完整性：endpoint、region、bucket、access-key、secret-key 全部必填
 | `snail.storage.upload.max-size-mb` | `50` | 单文件上限（由 function-storage 消费） |
 | `snail.storage.upload.ext-whitelist` | 见 `application.yml` | 扩展名白名单（由 function-storage 消费） |
 
-`application-dev.yml` 为本机 SFTP 提供开发默认连接，但 `type` 默认仍为空——本机启用需设
-`SNAIL_STORAGE_TYPE=sftp`。prod 全部由 `SNAIL_STORAGE_TYPE` / `SNAIL_SFTP_*` / `SNAIL_S3_*` 环境变量提供。
+共享 `config/storage.yml` 的 `type` 默认 `s3`——未注入 `SNAIL_S3_*` 的部署会在启动期被拒；
+本机 SFTP 启用需设 `SNAIL_STORAGE_TYPE=sftp`。prod 全部由 `SNAIL_STORAGE_TYPE` / `SNAIL_SFTP_*` / `SNAIL_S3_*` 环境变量提供。
 
 ## 使用方式
 
@@ -204,7 +206,10 @@ bucketProvisioner.getIfAvailable().ensureBucket(bucket);
   严格指纹拒绝未知主机、S3 寻址默认值；
 - [`StoragePortRegistryTest`](src/test/java/com/snail/platform/framework/storage/StoragePortRegistryTest.java)：
   active 与历史类型路由、未知类型不回退；
-- `FileStorageFlowTest`（start）：经 `test-jar` 复用内嵌 SFTP 夹具，跑上传/下载/删除全链；
+- [`StorageKeysTest`](src/test/java/com/snail/platform/framework/storage/StorageKeysTest.java)：
+  对象键白名单与 512 上限；[`S3BucketNamesTest`](src/test/java/com/snail/platform/framework/storage/S3BucketNamesTest.java)：
+  桶名归一与 63 封顶；
+- 端到端流程测试（start，路线图项）：计划经 `test-jar` 复用内嵌 SFTP 夹具跑上传/下载/删除全链，尚未入仓；
 - 全量回归：在 `snail-platform-backend` 执行 `mvn test`。
 
 ## 已知边界与注意事项

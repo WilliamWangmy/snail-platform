@@ -90,7 +90,7 @@ public class SnailSecurityConfig {
     @Bean
     public ClientIpResolver clientIpResolver(SnailSecurityProperties properties, Environment environment) {
         // 留空本身是安全默认(只信 remoteAddr),但在反向代理后面它是"错得静悄悄"的配置:
-        // 全部访客会并进代理机同一个 IP 桶,登录锁定变成全局封禁、验证码限流形同虚设,所以必须留一句响
+        // 全部访客会并进代理机同一个 IP 桶,登录锁定变成全局封禁、验证码限流形同虚设,所以 prod 缺失时必须启动期告警
         if (properties.getTrustedProxies().isEmpty()
                 && List.of(environment.getActiveProfiles()).contains(PROD_PROFILE)) {
             log.warn("prod 未配置 snail.security.trusted-proxies:客户端 IP 一律取 remoteAddr。"

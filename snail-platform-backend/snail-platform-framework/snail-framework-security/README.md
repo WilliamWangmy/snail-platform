@@ -1,6 +1,6 @@
 # snail-framework-security
 
-认证与授权基础设施：JWT 签发与校验、认证过滤器、会话吊销、强制改密兜底、口令回传加密、权限码判定入口。
+认证与授权基础设施：JWT 签发与校验、认证过滤器、会话吊销、强制改密兜底、指标抓取闸门、权限码判定入口。
 
 它不查账户表、不判断"账户是否存在"这类业务事实；人员/组织/角色/权限码全部经端口由业务侧实现。
 
@@ -18,7 +18,6 @@
   - [认证流程](#认证流程)
   - [令牌与吊销](#令牌与吊销)
   - [强制改密闸](#强制改密闸)
-  - [口令回传加密](#口令回传加密)
   - [权限码判定](#权限码判定)
 - [详细设计：按类](#详细设计按类)
 - [配置项](#配置项)
@@ -34,7 +33,7 @@
 - Bearer 令牌 → `SecurityContext` + 租户上下文 + 登录人快照的认证过滤器；
 - 令牌吊销：令牌 `ver` 声明与登录人快照 `tokenVersion` 比对；
 - 强制改密兜底闸：待改密会话只放行改密/登出/本人信息三条；
-- 一次性口令回传的 AES-256-GCM 加密（服务端加密、管理端解密）；
+- `/actuator/prometheus` 的抓取闸门：网段 + Basic 双凭证，任一缺失恒 401；
 - 401/403 的 JSON 输出与 `@PreAuthorize` 拒绝翻译；
 - 无状态安全链、方法级鉴权开关、可选 CORS 白名单；
 - 三个业务端口：权限码、登录人快照、在线心跳。
@@ -46,7 +45,7 @@
 | 登录/验证码/失败锁定 | `snail-function-auth` |
 | 用户、角色、菜单、权限码的来源 | `snail-function-system`（`UserPermissionService` / `UserSessionService`） |
 | 在线会话存储与踢人 | `snail-function-system` 的 `OnlineSessionService` |
-| 口令散列与校验 | 业务侧（Hutool BCrypt），本模块只有传输加密 |
+| 口令散列与校验 | 业务侧（Hutool BCrypt） |
 | 租户行级过滤、审计填充 | `snail-framework-db` |
 | 业务接口权限码声明 | 各 Controller 上的 `@PreAuthorize` |
 
@@ -75,8 +74,7 @@ com.snail.platform.framework.security
 │   ├── AuthorityChecker.java             非 Controller 层的权限码判定
 │   └── UserAuthorityProvider.java        权限码端口
 ├── config/
-│   └── SnailSecurityConfig.java          安全链、CORS、JWT 与口令加密器装配
-├── crypto/
+│   └── SnailSecurityConfig.java          安全链、CORS、JWT 与抓取闸门装配
 ├── heartbeat/
 │   └── SessionHeartbeatPort.java         在线心跳端口
 ├── login/
@@ -86,6 +84,7 @@ com.snail.platform.framework.security
 │   └── SnailPrincipal.java               身份五元组
 └── web/
     ├── ForcePasswordChangeFilter.java    强制改密兜底闸
+    ├── MetricsScrapeFilter.java          /actuator/prometheus 抓取闸门
     ├── SecurityExceptionHandler.java     AccessDeniedException → 403
     └── SnailAuthFilter.java              认证过滤器
 ```
@@ -95,8 +94,12 @@ com.snail.platform.framework.security
 ### 安全链与白名单
 
 - 会话策略 `STATELESS`，禁用 CSRF（令牌走 `Authorization` 头）；
-- 白名单只收认证入口与接口文档："`/system/auth/captcha`、`/system/auth/login`、`/v3/api-docs/**`、
-  `/swagger-ui/**`、`/swagger-ui.html`"，其余 `anyRequest().authenticated()`；业务端点不允许加进来；
+- 白名单只收认证入口与接口文档：登录/验证码/短信登录/忘记密码/注册/第三方扫码各端点
+  （`/system/auth/captcha`、`/system/auth/login`、`/system/auth/options`、短信三端点、
+  `/system/auth/forgot-password/**`、`/system/auth/register/**`、`/system/auth/oauth/**`）、
+  `/v3/api-docs/**`、`/swagger-ui/**`、`/swagger-ui.html`（springdoc 启用时才拼入），
+  以及由 `MetricsScrapeFilter` 单独收口的 `/actuator/prometheus`；
+  其余 `anyRequest().authenticated()`；业务端点不允许加进来；
 - `@EnableMethodSecurity` 打开方法级鉴权，权限码由 `@PreAuthorize` 判定；
 - CORS 默认关闭：`snail.security.cors.allowed-origins` 留空即不下发 CORS 头；配置后来源必须逐名写全（不给 `*`），
   `allowCredentials` 保持默认 `false`（令牌不是 Cookie）；
@@ -116,7 +119,7 @@ com.snail.platform.framework.security
 8. `finally` 必清三份上下文；
 9. 异步派发不跳过过滤（`shouldNotFilterAsyncDispatch=false`），流式响应会重建同一份认证上下文。
 
-两个过滤器**不注册为 Spring Bean**：否则 Servlet 容器会把它们再挂一遍全局 filter 链，导致双跑与上下文覆盖。
+三个过滤器均**不注册为 Spring Bean**：否则 Servlet 容器会把它们再挂一遍全局 filter 链，导致双跑与上下文覆盖。
 
 ### 令牌与吊销
 
@@ -145,14 +148,6 @@ com.snail.platform.framework.security
 - 匿名请求不进本闸，仍由安全链入口点出 401；
 - 口径改动须与前端路由守卫同步评审。
 
-### 口令回传加密
-
-- 算法：AES-256-GCM，每条随机 12 字节 IV、128 位认证标签；
-- 报文：`Base64(iv ‖ 密文 ‖ tag)`，直接挂在 `password` 键出参（键名保持原样供审计脱敏）；
-- 方向：服务端加密、管理端解密展示；响应体与操作日志里都不出现口令明文；
-- 前端实现：`snail-platform-frontend-admin/src/utils/passwordTransfer.ts`，两侧报文格式与密钥必须同改；
-- 边界：密钥随前端包分发，挡的是链路明文暴露，不是对持有前端包者的机密性保证。
-
 ### 权限码判定
 
 - HTTP 入口用 `@PreAuthorize("hasAuthority('system:user:list')")`；
@@ -170,6 +165,7 @@ com.snail.platform.framework.security
 | [`SnailPrincipal`](src/main/java/com/snail/platform/framework/security/token/SnailPrincipal.java) | 身份五元组 | `ver` 缺失按 0；`orgId` 可空 |
 | [`SnailAuthFilter`](src/main/java/com/snail/platform/framework/security/web/SnailAuthFilter.java) | 认证主链 | 先租户后 Provider；快照无版本即无效；`finally` 清三份上下文 |
 | [`ForcePasswordChangeFilter`](src/main/java/com/snail/platform/framework/security/web/ForcePasswordChangeFilter.java) | 强制改密兜底 | 精确 `(方法,路径)` 放行集；不豁免异步派发 |
+| [`MetricsScrapeFilter`](src/main/java/com/snail/platform/framework/security/web/MetricsScrapeFilter.java) | prometheus 抓取闸门 | 网段 + Basic 双闸；任一凭证留空恒 401 |
 | [`SecurityExceptionHandler`](src/main/java/com/snail/platform/framework/security/web/SecurityExceptionHandler.java) | 方法级鉴权拒绝 | 403 + `R`；抢在全局 500 兜底之前 |
 | [`UserAuthorityProvider`](src/main/java/com/snail/platform/framework/security/authority/UserAuthorityProvider.java) | 权限码端口 | 调用时租户已就绪；无权限返回空集合 |
 | [`AuthorityChecker`](src/main/java/com/snail/platform/framework/security/authority/AuthorityChecker.java) | Service 层判权 | 未认证或无码一律 false |
@@ -183,8 +179,10 @@ com.snail.platform.framework.security
 | `snail.security.jwt.secret` | 无（dev 有占位） | HS256 密钥，≥32 字符；prod 必填 `SNAIL_JWT_SECRET` |
 | `snail.security.jwt.expire-minutes` | `120` | 令牌有效期（分钟） |
 | `snail.security.cors.allowed-origins` | 空 | 跨域来源白名单；留空不启用 CORS |
-
-前端构建对应 `VITE_PASSWORD_TRANSFER_KEY`，必须与后端同值；不一致表现为"口令解密失败"。
+| `snail.security.jwt.secret-insecure-ack` | `false` | prod 密钥熵校验豁免；仅密钥来源非 base64 但确为高熵时置 true（如 KMS） |
+| `snail.security.trusted-proxies` | 空 | 可信代理网段（CIDR）；留空只信 remoteAddr，prod 缺失启动期告警 |
+| `snail.security.metrics.username` / `.password` | 空 | `/actuator/prometheus` 抓取凭证；任一留空该端点恒 401 |
+| `snail.security.metrics.allowed-cidrs` | `127.0.0.0/8, ::1/128` | 允许抓取的来源网段 |
 
 ## 使用方式
 
@@ -201,18 +199,12 @@ public R<Long> create(@Valid @RequestBody UserCreateRequest request) { ... }
 if (!AuthorityChecker.has("platform:log:list")) {
     throw BizException.forbidden("无权限查看跨租户日志");
 }
-
-// 建号/重置后一次性口令下发（业务 Controller）
-return R.ok(Map.of("password", passwordTransferCipher.encrypt(rawPassword)));
 ```
 
 ## 验证手段
 
-- `LoginFlowTest` / `AuthSessionFlowTest`：登录、令牌校验、会话失效；
-- `LoginUserFlowTest`：登录人快照与租户隔离；
-- `PasswordForceChangeFlowTest`：强制改密闸的 403 与三条放行；
-- `SelfSecurityFlowTest`：自助改密、强制下线、令牌失效；
-- `PermissionFlowTest`：权限码判定；
+- 本模块无独立单测；
+- 登录/会话/改密/权限等链路验证随功能模块的测试与联调覆盖；
 - 全量回归：在 `snail-platform-backend` 执行 `mvn test`。
 
 ## 已知边界与注意事项
@@ -221,6 +213,5 @@ return R.ok(Map.of("password", passwordTransferCipher.encrypt(rawPassword)));
 - **版本比对依赖 `LoginUserProvider`**：端口缺席时框架单独使用会降级放行，不阻止用户；
 - **快照无版本 = 整体无效**：用户已删/停用、租户停用/到期时不降级为"仅认证"，避免停用用户继续访问；
 - **强制改密是后端兜底**：前端路由守卫只是体验层，真正的闸在 `ForcePasswordChangeFilter`；
-- **口令回传密钥在前端包里**：它是链路保护，不是端到端机密性；
 - **过滤器不是 Bean**：不要加 `@Component`，否则会被容器重复挂载；
 - **权限码不写进 JWT**：权限每请求解析，角色变更与收回即时生效（实现侧有缓存失效）。

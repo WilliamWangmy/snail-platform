@@ -1,6 +1,6 @@
 # 流程引擎(Flowable)全局配置;消费方为流程模块装配层
 flowable:
-  # 建表归 Flyway(V4)，引擎不得自动建表/自动升级
+  # 建表归 Flyway(V3)，引擎不得自动建表/自动升级
   database-schema-update: false
   # 不从 classpath 自动部署流程定义，发布只走业务发布链路
   check-process-definitions: false

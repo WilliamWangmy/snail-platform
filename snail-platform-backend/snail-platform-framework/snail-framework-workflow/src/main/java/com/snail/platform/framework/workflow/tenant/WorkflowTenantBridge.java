@@ -12,7 +12,7 @@ import org.springframework.stereotype.Component;
 /**
  * 职责:引擎线程的租户桥——把"流程实例属于哪个租户"反查出来,在该租户身份下执行回调。
  * 上游:Flowable 定时器/异步作业线程、以及任何由引擎发起而非请求链发起的业务回调;
- * 下游:TenantContextHolder.runAsEngineTenant(约定 §6 的第四类合法旁路,ArchUnit 锁调用点)。
+ * 下游:TenantContextHolder.runAsEngineTenant(约定 §6 的第四类合法旁路)。
  * 口径:这条路径没有登录人,操作人只能是 system,身份由调用方在回调里自带;
  * 租户 ID 一律从引擎反查,绝不接受调用方自选——自选等于绕过隔离(方案 §3.4)。
  * 约束:本类不声明事务,事务边界仍由业务 service 持有。

@@ -18,7 +18,7 @@ import org.junit.jupiter.api.Test;
 
 /**
  * 职责:下一节点预测器的离线单测——分支求值、多重满足判定、并行扇出与会聚的口径钉死,不连库不起上下文。
- * 上游:WorkflowTaskFlowTest 在真引擎上验「预测+跳转」的端到端;这里只验推演本身,
+ * 上游:网关 predictNextNodes + completeToNode 在真引擎上验「预测+跳转」的端到端;这里只验推演本身,
  * 因为「哪条分支该被算作满足」是本模块自己解释 BPMN 的唯一一处,错了会同时污染展示与强制两侧。
  * 口径:模型用编程式 BpmnModel 手搭(出入线直接挂在节点上),不依赖 XML 解析——
  * 解析正确性归 BpmnXMLConverter/发布链路管,本测试只关心遍历与求值。

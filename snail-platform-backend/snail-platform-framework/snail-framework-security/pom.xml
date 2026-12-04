@@ -1,7 +1,7 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <!--
-  snail-framework-security：令牌签发与校验、口令回传加密、认证过滤器与权限码判定入口。
-  不查账户表，不判断「账户是否存在」这类业务事实；与 Web 无关，非 HTTP 协议层可复用同一套语义。
+  snail-framework-security：令牌签发与校验、认证过滤器与权限码判定入口。
+  不查账户表，不判断「账户是否存在」这类业务事实；令牌/端口等核心语义与 Web 解耦，HTTP 过滤器只是其 Web 适配层。
 -->
 <project xmlns="http://maven.apache.org/POM/4.0.0"
          xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"

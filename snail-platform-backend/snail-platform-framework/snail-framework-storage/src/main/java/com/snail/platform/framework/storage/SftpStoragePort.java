@@ -51,9 +51,9 @@ public class SftpStoragePort implements StoragePort {
         this.config = config;
     }
 
+    /** 写入对象:同键覆盖;size/contentType 不进 SFTP 协议,内容随流写尽 */
     @Override
     public void put(String key, InputStream in, long size, String contentType) {
-        // size/contentType 由 SFTP 协议自身语义消化:SFTP 无预声明长度,内容随流写尽
         StorageKeys.requireSafe(key);
         SessionHolder holder = open();
         try {
@@ -67,12 +67,12 @@ public class SftpStoragePort implements StoragePort {
         }
     }
 
+    /** 读取对象流:流挂在本次会话上,关闭时连同通道与会话一并断开 */
     @Override
     public InputStream get(String key) {
         StorageKeys.requireSafe(key);
         SessionHolder holder = open();
         try {
-            // SFTP 流由通道驱动,会话必须活到流读完:关闭动作随流一并断开连接
             return new SessionBoundInputStream(holder, holder.channel.get(remotePath(key)));
         } catch (SftpException e) {
             holder.disconnect();
@@ -80,6 +80,7 @@ public class SftpStoragePort implements StoragePort {
         }
     }
 
+    /** 删除对象:键不存在视为已删,保持幂等 */
     @Override
     public void delete(String key) {
         StorageKeys.requireSafe(key);
@@ -90,12 +91,12 @@ public class SftpStoragePort implements StoragePort {
             if (e.id != SSH_FX_NO_SUCH_FILE) {
                 throw new IllegalStateException("SFTP 删除失败: " + e.getMessage(), e);
             }
-            // 键不存在视为已删,保持幂等
         } finally {
             holder.disconnect();
         }
     }
 
+    /** 探测对象是否存在 */
     @Override
     public boolean exists(String key) {
         StorageKeys.requireSafe(key);

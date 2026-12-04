@@ -9,7 +9,7 @@ import org.junit.jupiter.api.Test;
 
 /**
  * 职责:BPMN 安全闸门的离线单测——把元素/属性/表达式三张白名单的正反例钉死,不连库不起上下文。
- * 上游:WorkflowGatewayFlowTest 只跑通"合法定义能部署"这条主路,拒绝矩阵在这里穷举;
+ * 上游:function-workflow 的发布链路只跑通"合法定义能部署"这条主路,拒绝矩阵在这里穷举;
  * 下游:BpmnSecurityValidator。
  * 口径:每条负例断言到文案关键词,是为了让"被拒的原因"成为契约的一部分——
  * 设计器将来给用户看的就是这句话,含糊的"校验失败"没人能自助排障。
