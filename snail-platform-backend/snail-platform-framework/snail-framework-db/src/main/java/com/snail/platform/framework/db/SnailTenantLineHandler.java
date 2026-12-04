@@ -8,7 +8,7 @@ import net.sf.jsqlparser.expression.LongValue;
 
 /**
  * 职责:决定租户拦截器给哪些语句注入 tenant_id、注入谁的值、哪些表豁免。
- * 多租户开启(snail.db.tenant.enabled=true,默认)时值只认 TenantContextHolder,
+ * 多租户开启(snail.db.tenant.enabled=true)时值只认 TenantContextHolder,
  * 上下文缺失视为编程错误直接抛出,宁可崩也不放行一条无租户条件的 SQL。
  * 单租户形态(enabled=false)时过滤值恒为租户 1(平台自身):insert 仍由拦截器自动填充,
  * 查询附加 tenant_id=1 对单租户数据是无害 no-op;租户管理接口与菜单由功能模块按开关自行收口。
@@ -45,7 +45,6 @@ public class SnailTenantLineHandler implements TenantLineHandler {
         return new LongValue(tenantId);
     }
 
-    /** 租户判别列名,全库统一 tenant_id */
     @Override
     public String getTenantIdColumn() {
         return TENANT_COLUMN;

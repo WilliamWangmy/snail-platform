@@ -8,10 +8,6 @@ import org.apache.ibatis.reflection.MetaObject;
 /**
  * 职责:审计四件套统一自动填充——insert 补创建与修改两组时间和操作人,update 只动修改侧;
  * 业务代码不允许手填审计字段。操作人取当前登录人快照,取不到时留空(系统级线程写入)。
- * 上游:framework-db 实体基类上的填充注解;下游:各业务表审计列。
-/**
- * 职责:审计四件套统一自动填充——insert 补创建与修改两组时间和操作人,update 只动修改侧;
- * 业务代码不允许手填审计字段。操作人取当前登录人快照,取不到时留空(系统级线程写入)。
  * 口径:填充用 setFieldValByName 强制覆盖而非 strictFill——strictFill 只填空位,
  * 请求体直绑 PO 时伪造的 createBy/updateBy/createTime 会顶掉自动填充,审计可信度即被破坏;
  * 审计列的值只能来自本处理器与登录上下文,不接受实体自带值。

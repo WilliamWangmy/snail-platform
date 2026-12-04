@@ -13,9 +13,8 @@ import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 
 /**
- * 职责:数据库横切能力的唯一装配点——租户过滤 → 数据权限 → 全表攻击拦截 → 分页,顺序不能换,
- * 分页 count 要先拿到租户与权限条件改写后的 SQL;方言 DbType.MYSQL 只在这里固定一次。
- * 全表攻击拦截在最后兜底:一条忘写 WHERE 的全表 update/delete 在这里被直接拒绝,
+ * 职责:数据库横切能力的唯一装配点——拦截器链顺序固定为 租户 → 数据权限 → 全表攻击拦截 → 分页(顺序理由见内联注释),
+ * 方言 DbType.MYSQL 只在这里固定一次;全表攻击拦截兜底运行时忘写 WHERE 的全表 update/delete,
  * 不依赖业务侧纪律(ArchUnit 只拦 update(null, wrapper) 源码形态,运行时形态由这里把守)。
  * 上游:application*.yml 的 snail.db 配置;下游:所有用 MyBatis-Plus 的业务模块。
  * 不做:任何表名、任何业务 Mapper 的特判。
