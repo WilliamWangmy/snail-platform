@@ -340,8 +340,7 @@ public class AuthService {
             smsPort.send(new SmsPort.SmsCommand(phone, smsLoginTemplateCode, Map.of("code", code),
                     "auth", "login-captcha", null));
         } catch (ExternalCallException e) {
-            // 网关错因只进日志与流水:此处若回"发送失败",不存在的号回成功、存在的号回失败,
-            // 枚举 oracle 只是换了个说法又回来了
+            // 网关错因只进日志与流水,不回"发送失败"(防差分响应成枚举口,理由见方法注释)
             log.warn("短信网关发送失败(对外仍按已发送,排查看 sys_external_call_log 的失败流水)", e);
         }
     }
@@ -530,7 +529,7 @@ public class AuthService {
                 "单点登录", LOGIN_TYPE_SSO, scene);
     }
 
-    /** 签发短信登录令牌并落成功日志;计数清零键是"来源+手机号",与失败计数同一把尺 */
+    /** 签发短信登录令牌并落成功日志;计数清零键是"来源+手机号"(清零规则见 issueToken) */
     private LoginSuccessVO issueSmsToken(SysUser user, SysTenant tenant, String ip,
                                          String phone, HttpServletRequest http, String scene, String note) {
         failGuard.clearCredentialFails(ip, phone);

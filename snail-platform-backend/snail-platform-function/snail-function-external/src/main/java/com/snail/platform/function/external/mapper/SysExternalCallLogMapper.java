@@ -15,9 +15,8 @@ import org.apache.ibatis.annotations.Select;
 public interface SysExternalCallLogMapper extends BaseMapper<SysExternalCallLog> {
 
     /**
-     * 按厂商聚合调用总数与失败数(ExternalCallStatPort.failureRateSince,诊断 external.deps 用):
-     * 平台全量口径(本表在拦截器豁免清单,行内 tenant_id 快照不参与过滤);失败=status=1;
-     * 按 fail 降序、vendor 升序,让最差厂商排前(消费方按阈值判定,排序只为可读)。
+     * 按厂商聚合调用总数与失败数(ExternalCallStatPort.failureRateSince,诊断 external.deps 用);
+     * 平台全量与失败口径见类注释;按 fail 降序、vendor 升序,让最差厂商排前(排序只为可读,阈值判定由消费方完成)。
      */
     @Select("SELECT vendor AS provider, COUNT(*) AS total, "
             + "SUM(CASE WHEN status = 1 THEN 1 ELSE 0 END) AS fail "

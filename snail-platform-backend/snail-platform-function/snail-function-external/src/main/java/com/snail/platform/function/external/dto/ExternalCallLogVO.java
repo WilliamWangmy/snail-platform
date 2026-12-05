@@ -56,7 +56,6 @@ public record ExternalCallLogVO(
         @Schema(description = "调用时间")
         java.time.LocalDateTime createTime) {
 
-    /** 纯字段投影,不含逻辑 */
     public static ExternalCallLogVO of(SysExternalCallLog row) {
         return new ExternalCallLogVO(row.getCallId(), row.getVendor(), row.getAction(), row.getCaller(),
                 row.getBizType(), row.getBizId(), row.getRequest(), row.getResponse(),
