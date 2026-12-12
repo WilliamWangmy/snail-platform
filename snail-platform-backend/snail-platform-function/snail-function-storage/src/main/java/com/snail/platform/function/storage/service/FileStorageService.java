@@ -66,8 +66,8 @@ public class FileStorageService {
     /** bizType 合法字符集:字母数字与 _ : - ,不放进查询与元数据的裸字符串垃圾场 */
     private static final Pattern BIZ_TYPE_PATTERN = Pattern.compile("[\\w:-]+");
 
-    /** bizType 长度上限,与列宽对齐即可,不需要更长 */
-    private static final int BIZ_TYPE_MAX_LENGTH = 64;
+    /** bizType 长度上限,与 sys_file.biz_type 列宽(50)对齐——超限值过校验也会被数据库拒绝,不如在此给出友好文案 */
+    private static final int BIZ_TYPE_MAX_LENGTH = 50;
 
     /** 文件类型长度上限,与 sys_file.file_type 列宽对齐 */
     private static final int FILE_TYPE_MAX_LENGTH = 50;

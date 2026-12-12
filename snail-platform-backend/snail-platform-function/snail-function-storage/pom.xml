@@ -3,7 +3,7 @@
   snail-function-storage:文件存储业务模块——sys_file 元数据、租户配额、REST 上传/下载/删除、平台检索。
   存储端口经 framework-storage 条件装配,type 为空时按端口缺席降级;上传人显示名快照落库不反查用户档案。
   对 system 的依赖只有一处:直读 SysTenantMapper 取存储配额,与 auth 同款的登记例外(单一只读边,
-  ArchUnit 已在规则注释登记),变密时收敛 system.api 包。
+  构件边界测试规划中、尚未入仓,当前为评审纪律),变密时收敛 system.api 包。
 -->
 <project xmlns="http://maven.apache.org/POM/4.0.0"
          xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"

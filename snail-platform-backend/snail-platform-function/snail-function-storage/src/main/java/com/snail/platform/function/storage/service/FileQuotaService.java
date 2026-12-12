@@ -93,9 +93,9 @@ public class FileQuotaService {
      * 租户存储用量(平台侧详情统计,统计层设计 §5.5):总量 SUM + 文件数 COUNT 一条聚合,
      * 不按分类(ext)细分(2026-11-11 收窄口径)。
      * 平台侧变体必须 withoutTenant + 显式 eq(tenant_id)——调用方是平台管理员,上下文是其自身租户,
-     * 拦截器注入会查成平台自己的数据(AC-9 专项);租户侧配额校验链(:47-59/:67-80)仍走拦截器口径不动,
+     * 拦截器注入会查成平台自己的数据(AC-9 专项);租户侧配额校验链(assertCapacity/insertWithinQuota)仍走拦截器口径不动,
      * 两个变体的 WHERE 条件完全一致(deleted=0 由 MP 逻辑删自动追加),统计与"上传被拒"同口径(D-05)。
-     * 走 (tenant_id,...) 前缀索引(V2:30-32),千文件量级毫秒级(NFR-1)。
+     * 走 (tenant_id,...) 前缀索引(V2),千文件量级毫秒级(NFR-1)。
      */
     public StorageUsageVO usage(Long tenantId) {
         List<Map<String, Object>> rows = TenantContextHolder.withoutTenant(() -> fileMapper.selectMaps(
@@ -106,8 +106,7 @@ public class FileQuotaService {
         Map<String, Object> agg = rows.isEmpty() ? Map.of() : rows.get(0);
         long usedBytes = agg.get("used_bytes") instanceof Number n ? n.longValue() : 0L;
         long fileCount = agg.get("file_count") instanceof Number n ? n.longValue() : 0L;
-        // 配额取自 sys_tenant(豁免表,按 ID 定点取无租户条件问题);租户行缺失按不限兜底,
-        // 存量令牌已被租户域作废,这里只是防御性出口
+        // 配额取自 sys_tenant(豁免表,按 ID 定点取无租户条件问题);租户行缺失按不限兜底,只是防御性出口
         SysTenant tenant = tenantMapper.selectById(tenantId);
         Long limitMb = tenant == null ? null : tenant.getStorageLimitMb();
         return new StorageUsageVO(limitMb, usedBytes, fileCount);

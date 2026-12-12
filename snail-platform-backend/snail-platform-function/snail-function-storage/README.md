@@ -43,7 +43,9 @@
 - 对象写成功但元数据入库失败时的补偿删除；
 - 文件级可见性判定（`FileAccessPolicy` 端口与默认实现）；
 - 下载、删除按元数据记录的 `storage_type` 取端口，未配置该后端时明确拒绝；
-- 本租户分页与平台面跨租户检索；
+- 本租户分页、平台面跨租户检索、平台文件上传与平台面 raw 读取（收口 `fileType=platform`）、
+  租户存储用量统计（配额/已用/文件数）；
+- 本人头像自助上传与读取（固定 `avatar` 命名空间，新图落库成功后再清旧行）；
 - 上传人显示名在上传时刻快照落库，管理页不回查用户档案。
 
 **不负责**：
@@ -79,10 +81,8 @@
 两条跨模块边：
 
 - `storage → system`：**唯一的直读**——`FileQuotaService` 直接注入 `SysTenantMapper` 读配额列并 `FOR UPDATE` 锁行。
-  这条边与 `auth` 的同款豁免登记在
-  [`ArchitectureRulesTest`](../../snail-platform-start/src/test/java/com/snail/platform/architecture/ArchitectureRulesTest.java)
-  的规则注释里（"storage 暂不列入 `API_PACKAGE_ENFORCED`：单一只读边，变密时收敛 `system.api` 包"）；
-  `pom.xml` 的注释同步登记。**新模块不要效仿这条豁免**——`notify` 与 `workflow` 已经是走 `api` 包的样板。
+  这条边与 `auth` 的同款豁免登记在 `pom.xml` 注释（"单一只读边，构件边界测试规划中、尚未入仓，
+  变密时收敛 `system.api` 包"）。**新模块不要效仿这条豁免**——`notify` 与 `workflow` 已经是走 `api` 包的样板。
 - `storage → framework-storage`：只经 `StoragePort` / `StoragePortRegistry` / `SnailStorageProperties`，
   不感知任何后端协议。
 
@@ -93,20 +93,21 @@
 ```
 com.snail.platform.function.storage
 ├── controller/
-│   ├── FileController.java         /system/file 上传、分页、下载、删除
-│   └── FilePlatformController.java /platform/file/page 跨租户检索
+│   ├── FileController.java         /system/file 上传、分页、下载、删除 + 本人头像上传/读取
+│   └── FilePlatformController.java /platform/file 检索、上传、raw 读取、租户用量
 ├── service/
-│   ├── FileStorageService.java     校验链、键生成、补偿、路由、分页的全链编排
-│   ├── FileQuotaService.java       配额两段式判定与锁行入库
+│   ├── FileStorageService.java     校验链、键生成、补偿、路由、分页与三个上传面的全链编排
+│   ├── FileQuotaService.java       配额两段式判定、锁行入库与租户用量聚合
 │   ├── FileAccessPolicy.java       文件级可见性端口
-│   └── DefaultFileAccessPolicy.java 默认可见性口径
+│   └── DefaultFileAccessPolicy.java 默认可见性口径（本人或持文件管理码）
 ├── entity/
 │   └── SysFile.java                sys_file 元数据 PO
 ├── mapper/
 │   └── SysFileMapper.java          BaseMapper，无自定义 SQL
 └── dto/
-    ├── FileQuery.java              分页入参（文件名模糊 + 业务域精确）
-    └── FileVO.java                 出参投影（不含对象键）
+    ├── FileQuery.java              分页入参（文件名模糊 + 业务域/文件类型精确）
+    ├── FileVO.java                 出参投影（不含对象键）
+    └── StorageUsageVO.java         租户存储用量出参（配额/已用/文件数）
 ```
 
 ## 整体设计
@@ -115,11 +116,16 @@ com.snail.platform.function.storage
 
 | 方法 路径 | 准入 | 留痕 | 说明 |
 | --- | --- | --- | --- |
-| `POST /system/file/upload` | `system:file:upload` | `@OperLog` IMPORT | `multipart/form-data`，`file` 必填，`bizType`/`bizId`/`fileType` 可空（`fileType` 缺省按平台文件 `platform` 归一） |
+| `POST /system/file/upload` | `system:file:upload` | `@OperLog` IMPORT | `multipart/form-data`，`file` 必填，`bizType`/`bizId`/`fileType` 可空（`fileType` 缺省归业务文件 `business`；`platform`/`avatar` 一律 400） |
 | `GET /system/file/page` | `system:file:list` | — | 本租户分页，租户拦截器圈定 |
-| `GET /system/file/{fileId}/raw` | `system:file:download` | — | 流式下载；还要再过文件级可见性 |
-| `DELETE /system/file/{fileId}` | `system:file:delete` | `@OperLog` DELETE | 逻辑删 + 尽力物理删 |
-| `GET /platform/file/page` | `platform:file:list` | — | 跨租户检索，读侧豁免窄窗口 |
+| `GET /system/file/{fileId}/raw` | `system:file:download` | `@OperLog` EXPORT | 流式下载；还要再过文件级可见性 |
+| `DELETE /system/file/{fileId}` | `system:file:delete` | `@OperLog` DELETE | 逻辑删 + 尽力物理删；数据面按人收口（本人或租户超管） |
+| `POST /system/file/avatar` | 已登录 | `@OperLog` UPDATE | 本人头像上传（固定 `avatar`，仅图片 ≤2MB），bizId 强制取登录人 |
+| `GET /system/file/avatar` | 已登录 | — | 本人头像内容，未设置返回 204 |
+| `GET /platform/file/page` | `platform:file:list` | — | 跨租户检索，读侧豁免窄窗口，只收 `fileType=platform` |
+| `POST /platform/file/upload` | `platform:file:upload` | `@OperLog` IMPORT | 平台文件上传，落库固定 `fileType=platform` |
+| `GET /platform/file/{fileId}/raw` | `platform:file:list` | `@OperLog` EXPORT | 平台文件原始字节（预览与下载共用），后端仅放行 `fileType=platform` |
+| `GET /platform/file/tenant-usage/{tenantId}` | `platform:tenant:list` | — | 租户存储用量（配额/已用/文件数），权限挂租户读面 |
 
 四道闸各管一件事，顺序固定且互不替代：
 
@@ -128,8 +134,8 @@ com.snail.platform.function.storage
 3. **租户闸**（`selectById` + 拦截器）：他租户或已删的行一律读不到，按"文件不存在"拒绝——存在性即租户隐私；
 4. **文件级可见性闸**（`FileAccessPolicy`）：回答"这一条能不能读"，能列不等于能读。
 
-平台面**只有检索、没有下载端点**：平台管理员能看到各租户的文件元数据（含真实 `tenantId`），
-取不到内容。这是有意收窄的读侧豁免，见[已知边界](#已知边界与注意事项)。
+平台面 raw 有**范围收口**：读侧豁免窄窗口里只认 `fileType=platform` 的行——
+平台文件页不得预览/下载他租户的头像等业务私有文件，豁免不越这条线。
 
 ### 上传校验链
 
@@ -138,9 +144,8 @@ com.snail.platform.function.storage
 1. **写入端口在场检查**：`requireActivePort()`。`snail.storage.type` 为空即整体关闭，一律
    `400 文件存储未配置`，不做静默降级；
 2. **非空**：`file == null || file.isEmpty()` → `上传文件为空`；
-3. **文件名清洗**：取最后一个 `/` 或 `\` 之后的尾段（浏览器可能原样传全路径），
-   非法字符表 `[\\/:*?"<>|]` 与控制字符逐个替成 `_`，`trim` 后为空即拒绝，
-   超过 255 从**尾部**截断——从头截会把扩展名削掉；
+3. **文件名清洗**：通用规则下沉在 framework-core 的 `SnailFileNames.sanitizeFileName`
+   （取尾段、非法字符与控制字符替 `_`、超长从**尾部**截断保扩展名），本域只守"空名拒绝"与业务文案；
 4. **扩展名白名单**：小写无点后比对配置里的白名单；白名单为空或无扩展名一律拒绝（deny-by-default），
    报错点名实际扩展名；
 5. **单文件大小**：`file.getSize() > maxSizeMb * 1MB` 拒绝。注意容器层还有一道
@@ -203,11 +208,13 @@ GET /system/file/{id}/raw
                       └─ port.get(key)      ← 内容流，由 Controller 的写回 lambda 负责关闭
 ```
 
-默认口径 `DefaultFileAccessPolicy` 三条放行理由，命中任一即可读：
+默认口径 `DefaultFileAccessPolicy` 两条放行理由，命中任一即可读：
 
 - `file.uploadBy == 当前用户`——上传者本人；
-- 角色标识含 `admin`——租户内置管理员；
-- 持有 `system:file:delete`——文件管理者（种子没给独立的"读全部"码，删除码即最强文件管理权）。
+- 持有 `system:file:delete`——文件管理者（种子没给独立的"读全部"码，删除码即最强文件管理权；
+  系统内置 admin 由语义 A 隐式持有该码，读权不受影响。旧的"roleCode 含 admin 即可读"口径
+  已移除——它比 `UserPermissionService.isSuperAdmin` 宽一档，自建租户可以造一个名叫 admin
+  的普通角色白拿全租户读权）。
 
 业务模块要更宽的可见性（例如"合同附件对单据参与人全可见"），
 **提供一个 `@Primary` 的 `FileAccessPolicy` 实现覆盖**即可，不必改存储主流程，也不该放宽默认实现。
@@ -254,17 +261,22 @@ GET /system/file/{id}/raw
 
 | 方法 | 事务 | 要点 |
 | --- | --- | --- |
-| `upload(MultipartFile, bizType, bizId)` | 无（配额段自开短事务） | 十步校验链 + 补偿 |
+| `upload(MultipartFile, bizType, bizId, fileType)` | 无（配额段自开短事务） | 泛化口：`avatar`/`platform` 命名空间拒绝，空类型归 `business`，十步校验链 + 补偿 |
+| `uploadPlatform(MultipartFile, bizType)` | 同上 | 平台面：落库固定 `fileType=platform` |
+| `uploadAvatar(MultipartFile)` | 同上 | 自助口：仅图片 ≤2MB，bizId 强制取登录人，新图落库后清旧行 |
+| `avatar(Long)` | 读 | 本人头像内容，未设置返回 null（接口层回 204） |
 | `download(Long)` | 读 | 返回 `StorageDownload(file, content)`，内容由调用方关闭 |
-| `remove(Long)` | 逻辑删 + 尽力物理删 | 物理删失败不回滚 |
+| `remove(Long)` | 逻辑删 + 尽力物理删 | 数据面按人收口：本人或租户超管（`isSuperAdmin` 尺） |
 | `page(FileQuery)` | 读 | 本租户 |
-| `platformPage(FileQuery)` | 读 | `withoutTenant` 包 `doPage` |
+| `platformPage(FileQuery)` | 读 | `withoutTenant` 包 `doPage`，收口 `fileType=platform` |
+| `platformDownload(Long)` | 读 | 跨租户窄窗口，仅放行 `fileType=platform` 的行 |
 
 私有方法：`doPage`（两个分页面共用谓词）、`requireActivePort`、`requirePortOf`、`requireFile`、
-`deleteObjectQuietly`、`cleanFileName`、`extOf`、`storageKey`、`trimToNull`。
+`avatarRows`（头像行谓词钉 `uploadBy=本人`，挡脏数据与历史绕行）、`deleteObjectQuietly`、
+`cleanFileName`、`extOf`、`storageKey`、`normalizeBizType`/`normalizeFileType`、`trimToNull`。
 
-常量口径值得单独留意：`FILE_NAME_MAX_LENGTH = 255` 与 `sys_file.file_name` 列宽一致；
-`ILLEGAL_NAME_CHARS` 是 Windows/Unix 路径分隔符 + 保留字符 + 控制字符的并集；
+常量口径值得单独留意：`BIZ_TYPE_PATTERN`（字母数字与 `_:-`）与 `BIZ_TYPE_MAX_LENGTH = 50`
+（与 `sys_file.biz_type` 列宽对齐）；`PLATFORM_FILE_TYPE` 有越权含义，只有平台面写入口能落；
 两个文案常量 `文件存储未配置` 与 `文件所属存储后端未配置: ` 是对外承诺的拒绝语。
 
 构造时对配置做一次归一：白名单统一转小写、去首点、去空串，`maxSizeMb` 换算成字节一次算好——
@@ -279,18 +291,22 @@ GET /system/file/{id}/raw
 ### `FileAccessPolicy` / `DefaultFileAccessPolicy`
 
 端口只有一个方法 `canRead(SysFile, LoginUser)`，返回 false 一律按 403 拒绝；
-端口不返回 404，存在性归租户拦截器。默认实现读登录人快照里的角色标识与 `AuthorityChecker` 的权限码，
-不查库。
+端口不返回 404，存在性归租户拦截器。默认实现只读登录人快照的 `userId` 加 `AuthorityChecker`
+的权限码判定，不查库、不读角色快照。
 
 ### `FileController`
 
-上传/分页/下载/删除四个端点加两个私有静态助手：`contentDisposition`（RFC 5987 编码）与
-`contentTypeOf`（扩展名 → 响应类型，兜底 octet-stream）。
-`EXT_CONTENT_TYPES` 是硬编码映射表，与默认白名单同规模，新增扩展名时两处都要看。
+租户面六端点（上传/分页/下载/删除 + 头像上传/读取）加两个包内静态助手：
+`contentDisposition`（RFC 5987 编码，平台面 raw 端点同口径）与 `contentTypeOf`
+（扩展名 → 响应类型，兜底 octet-stream）。
+`EXT_CONTENT_TYPES` 是 17 项硬编码映射表，与默认白名单同规模，新增扩展名时两处都要看。
+头像走 `inline` 语义（页面内图片展示），未设置返回 204。
 
 ### `FilePlatformController`
 
-只有分页，没有写侧与下载侧。类注释写明它是"读侧豁免"的落点。
+平台面四端点：跨租户分页、平台文件上传（固定 `fileType=platform`）、平台文件 raw
+（预览与下载共用，后端仅放行 platform 行）、租户存储用量（权限挂 `platform:tenant:list` 读面）。
+类注释写明它是"读侧豁免"的落点与 `fileType=platform` 的唯一写入口。
 
 ### `SysFile` / `SysFileMapper` / DTO
 
@@ -350,7 +366,8 @@ PO 字段与列一一对应；`SysFileMapper` 是空 `BaseMapper`，查询全走
 `idx_file_type (tenant_id, file_type)`（按文件类型过滤）。
 
 菜单/权限码：`180 文件管理`（`system:file:list`）与按钮 `1801 delete`、`1802 upload`、`1803 download`；
-平台面 `230 平台文件`（`platform:file:list`）。租户内置 `admin` 按语义 A 隐式持有全部 `scope=2` 码，
+平台面 `230 平台文件`（`platform:file:list`）与按钮 `2301 upload`（`platform:file:upload`）。
+租户内置 `admin` 按语义 A 隐式持有全部 `scope=2` 码，
 不落 `sys_role_menu`；平台面 `scope=1` 必须显式授权，V2 文末自备一条幂等补授。
 种子同脚本内置文件类型字典：`sys_dict_type.is_system` 标记 + 类型 `sys_file_type` + 默认项 平台文件(`platform`)，租户开通时由 `TenantService.provision` 复制同款。
 
@@ -395,10 +412,20 @@ Content-Type: multipart/form-data
 }
 ```
 
+### 平台面与头像
+
+- `POST /platform/file/upload`：与租户面上传同形，落库固定 `fileType=platform`；
+- `GET /platform/file/{fileId}/raw`：响应头同租户下载，后端仅放行 `fileType=platform` 行，
+  他类行返回 `无权访问该文件`；
+- `GET /platform/file/tenant-usage/{tenantId}`：`{"limitMb":1024,"usedBytes":…,"fileCount":…}`，
+  `limitMb=null` 表示不限；
+- `POST /system/file/avatar`：仅图片 ≤2MB，返回新 `FileVO`；旧头像行随之逻辑删；
+- `GET /system/file/avatar`：本人头像字节流（inline），未设置返回 HTTP 204。
+
 ### 分页
 
 `GET /system/file/page?pageNum=1&pageSize=20&fileName=合同&bizType=contract`
-与 `GET /platform/file/page?...`（平台面结果带真实 `tenantId`）。
+与 `GET /platform/file/page?...`（平台面结果带真实 `tenantId`，只收 `fileType=platform` 行）。
 
 ### 下载
 
@@ -425,7 +452,11 @@ Content-Type: text/plain
 | `文件超过单文件上限 50MB` | 400 | 字节数超过 `max-size-mb` |
 | `租户存储配额不足` | 400 | 无锁预检或锁行重算任一环节判定超额 |
 | `文件不存在` | 400 | 元数据读不到：不存在 / 已逻辑删 / 属他租户 |
-| `无权访问该文件` | 403 | 过了权限码但 `FileAccessPolicy` 不放行 |
+| `无权访问该文件` | 403 | 过了权限码但 `FileAccessPolicy` 不放行；平台面读非 platform 行同文案 |
+| `头像请走自助上传口` / `平台文件请走平台面上传口` | 400 | 泛化口触达 avatar/platform 命名空间 |
+| `头像仅支持 JPG/PNG/GIF/WEBP 图片` / `头像大小不能超过 2MB` | 400 | 头像自助口校验 |
+| `bizType 仅允许字母数字与 _ : - ,长度不超过 50` | 400 | bizType 白名单校验 |
+| `平台面仅可读取平台文件` | 403 | 平台面 raw 读到非 platform 行 |
 | `文件所属存储后端未配置: {type}` | 400 | 行内 `storage_type` 没有对应端口，绝不回退当前后端 |
 | `文件写入存储失败: {原因}` | 500 | 端口写对象抛异常，属系统级故障 |
 | `每页至多 200 条` 等 | — | `FileQuery` 校验注解的 `message` 原文 |
@@ -441,8 +472,8 @@ mvn -o -pl snail-platform-function/snail-function-storage -am -DskipTests compil
 # 纯单测（不需要数据库与存储后端）
 mvn -o -pl snail-platform-function/snail-function-storage test
 
-# 端到端回归（需本机 MySQL/Valkey，见[验证手段](#验证手段)）
-mvn -o -pl snail-platform-start -am -DSNAIL_DB_USERNAME=root -Dtest=FileStorageFlowTest test
+# 全量回归（需本机 MySQL/Valkey，见[验证手段](#验证手段)）
+mvn -o -pl snail-platform-start -am -DSNAIL_DB_USERNAME=root test
 ```
 
 ### 手工验证（curl，SFTP 后端）
@@ -472,9 +503,10 @@ SELECT file_id, storage_key, storage_type, deleted FROM sys_file WHERE file_id =
 
 | 页面 | 文件 | 说明 |
 | --- | --- | --- |
-| API 封装 | `snail-platform-frontend-admin/src/api/file.ts` | `pageFiles` / `pagePlatformFiles` / `uploadFile` / `deleteFile` / `downloadFile` |
+| API 封装 | `snail-platform-frontend-admin/src/api/file.ts` | 租户面与平台面全部端点封装（含平台上传与租户用量） |
 | 文件管理 | `src/views/system/file/index.vue` | 上传按钮 `v-permission="'system:file:upload'"`，行内下载/删除按 `system:file:download`/`delete` 出现 |
-| 平台文件 | `src/views/platform/file/index.vue` | 只读列表，含租户 ID 列，无下载与删除动作 |
+| 平台文件 | `src/views/platform/file/index.vue` | 列表 + 平台上传 + 预览/raw 下载（仅 platform 行），含租户 ID 列 |
+| 租户详情 | `src/api/tenant.ts` | 租户存储用量接 `tenant-usage`，详情抽屉"存储总览"区 |
 
 上传走唯一 axios 实例的 `FormData`（实例未设全局 JSON 头，axios 会自带 multipart boundary）；
 下载复用 `http.ts` 的 `download()`：`responseType: 'blob'`，先判 `blob.type` 是否 JSON 信封，
@@ -502,33 +534,26 @@ SELECT file_id, storage_key, storage_type, deleted FROM sys_file WHERE file_id =
 
 ## 验证手段
 
-两层测试，分工明确：
+- **本模块无独立单测**；规划中的两层测试尚未入仓（`FileStorageServiceTest` 纯单测钉路由/补偿、
+  `FileStorageFlowTest` 端到端钉校验链/配额并发/可见性/平台面收口——验收口径见下方清单）；
+- 模块编译：`mvn -o -pl snail-platform-function/snail-function-storage -am -DskipTests compile`；
+- **framework 侧已有 4 个真实单测**（同仓 `snail-framework-storage`）：
+  `StoragePortRegistryTest`（active 与历史类型路由）、`SftpStoragePortTest`（内嵌 SFTP 适配器）、
+  `StorageKeysTest`（对象键安全闸门）、`S3BucketNamesTest`（桶名归一）；
+- 全量回归：`mvn -o -pl snail-platform-start -am -DSNAIL_DB_USERNAME=root test`
+  （需本机 MySQL + Valkey）；手工链路按上文 curl 清单。
 
-**纯单测** [`FileStorageServiceTest`](src/test/java/com/snail/platform/function/storage/service/FileStorageServiceTest.java)
-（Mockito 替身 mapper/quota/policy + 内存 `FakePort`，不连库不连存储）钉住三条最容易被改坏的行为：
+规划中的业务测试应覆盖的口径（实现时按此验收）：
 
-| 用例 | 钉住的承诺 |
+| 断言 | 对应的规则 |
 | --- | --- |
-| `downloadUsesStoredTypeInsteadOfActiveBackend` | 历史对象按行内 `storage_type` 取端口，当前后端 s3 不得被触碰 |
-| `downloadRejectsStoredTypeWithoutConfiguredBackend` | 类型未配置 → `code=400` 且点名缺失类型，不回退当前后端 |
-| `uploadDeletesWrittenObjectWhenMetadataInsertFails` | 入库失败时补偿删除同一个键，原异常 `db down` 原样抛出 |
-
-**端到端** [`FileStorageFlowTest`](../../snail-platform-start/src/test/java/com/snail/platform/storage/FileStorageFlowTest.java)
-用内嵌 SFTP 起一个真实端口（随机端口、口令认证、虚拟根落在 `./target/sftp-home` 不污染工作区），
-需要本机 MySQL 与 Valkey，靠 `SNAIL_DB_USERNAME` 开关，未设置时整类跳过：
-
-| 用例 | 覆盖的口径 |
-| --- | --- |
-| `fileFlowEndToEnd` | 上传 → 本租户列表 → 平台检索 → 下载字节一致 + RFC 5987 头 → 白名单拒绝 `.exe` → 删除 → 再下载按"文件不存在" |
-| `quotaRejectsUploadBeyondTenantLimit` | 额度够第一笔不够第二笔即拒（`code=400`），并证明成功笔确实计入 SUM |
-| `foreignTenantFileIsInvisibleOnTenantSide` | 外来租户行：下载按不存在、本租户列表不见、平台面可见且带真实 `tenantId` |
-| `uploadCleansPathSegmentsAndControlChars` | `C:\Users\..\..\␇报告"<>|.txt` 清成 `_报告____.txt`；300 字长名截到 255 且保住 `.txt` |
-| `downloadNeedsPermissionAndFileAccessPolicy` | 无码 403、有码非上传者 403 `无权访问`、上传者本人可读、租户管理员可读、停用用户旧令牌 401 |
-| `downloadRejectsUnconfiguredStoredBackend` | 行内类型 `minio-legacy` 未配置 → 400 点名，不读当前后端 |
-| `concurrentUploadsCannotExceedQuota` | 额度只够一笔时两笔并发必须一成一败，失败笔为配额拒绝，占用恰好 +1 份 |
-
-端口层还有 framework 侧的 `StoragePortRegistryTest` 与 `SftpStoragePortTest`（同一套内嵌 SFTP 夹具）。
-架构层由 `ArchitectureRulesTest` 守着那条直读 `sys_tenant` 的豁免边——多一条就越界。
+| 历史对象按行内 `storage_type` 取端口，当前后端不得被触碰；类型未配置 400 点名不回退 | 按 storage_type 路由 |
+| 入库失败时补偿删除同一个键，原异常原样抛出 | 上传补偿 |
+| 额度只够一笔时两笔并发一成一败，占用恰好 +1 份 | 两段式配额 |
+| 外来租户行下载按不存在、本租户列表不见 | 存在性即租户隐私 |
+| 无码 403、有码非上传者 403 `无权访问`、上传者本人可读、持删除码者可读 | 下载双层闸 |
+| 平台面 raw 读非 platform 行 403 `平台面仅可读取平台文件` | 平台面收口 |
+| 文件名清洗保扩展名、白名单 deny-by-default | 上传校验链 |
 
 ## 已知边界与注意事项
 
@@ -542,33 +567,26 @@ SELECT file_id, storage_key, storage_type, deleted FROM sys_file WHERE file_id =
 3. **`upload` 没有 `@Transactional`**：对象写入与元数据插入不在同一原子单元里，靠补偿兜住异常路径。
    进程在"对象已写、事务未提交"之间被杀，留下没有元数据的孤儿对象，同样等 GC（而 GC 没有）。
    `FileQuotaService` 注释里"调用方已有事务时加入同一事务"是 REQUIRED 的通用语义，当前调用链上并不成立。
-4. **`isTenantAdmin` 只看 `roleCode == "admin"`，不比 `is_system`**：
-   而权限码侧的内置超管判定（`UserPermissionService.isSuperAdmin`）要求码对**且** `is_system = 1`。
-   一个 `roleCode` 恰为 `admin` 的非内置角色会因此获得"读全租户文件"的能力，隐式权限码却不会给它；
-   两处口径要一起看，改一处就得对齐另一处。
-5. **`LoginUser` 快照参与了判权**：framework-core 的 `LoginUser` 口径写明"本快照不参与判权，
-   判权仍由权限码每请求解析"，而默认可见性策略读了 `user.roles()`。这是与框架约定相反的一处依赖。
-6. **"可读全部文件"复用删除码**：种子只有 `list/upload/download/delete` 四把码，
-   能删即能读是隐含推定。要区分"能删不能读"必须新增权限码，而不是改这条判定。
-7. **两个长度无校验的列**：`content_type` 列宽 100、`biz_type` 列宽 50，代码直接写客户端声明值与入参，
-   超长输入会由数据库拒绝，表现为系统级错误而不是友好文案。
-8. **大小闸有两道**：`snail.storage.upload.max-size-mb` 与 `spring.servlet.multipart.max-file-size`
+4. **"可读全部文件"复用删除码**：种子只有 `list/upload/download/delete` 四把码，
+   能删即能读是隐含推定（旧的"roleCode 含 admin 即可读"宽口径已移除，与
+   `UserPermissionService.isSuperAdmin` 对齐）。要区分"能删不能读"必须新增权限码，而不是改这条判定。
+5. **`content_type` 列无校验**：列宽 100，代码直接写客户端声明值，超长输入由数据库拒绝，
+   表现为系统级错误而不是友好文案（`biz_type` 已有字符集白名单与长度 50 校验，同问题已消）。
+6. **大小闸有两道**：`snail.storage.upload.max-size-mb` 与 `spring.servlet.multipart.max-file-size`
    都写 50MB。超过容器上限时请求在进 Controller 前就被拒，拿不到"文件超过单文件上限 50MB"这句业务文案；
    只改一处会让业务闸形同虚设。
-9. **平台面只能看元数据、取不到内容**：`/platform/file` 只有分页端点，
-   平台管理员无法取证文件内容（这是有意的收窄，不是遗漏）。
-10. **无租户上下文时对象键会写成 `null/{yyyyMM}/{uuid}.{ext}`**：`assertCapacity` 把"无租户主体"当合法场景放行，
-    `storageKey` 却直接把 `TenantContextHolder.get()` 拼进键里——今天所有上传端点都在登录上下文中，
-    但这条内部直调路径没有防护。
-11. **`bizId` 不与业务单据核对**：附件可以挂任意 `bizType`/`bizId`，绑定关系不做存在性校验，
-    跨模块引用完整性由调用方自己保证。
-12. **SFTP 端口每次操作独立建连、不池化**：下载大文件时一条会话会活到流读完，
+7. **平台面 raw 有范围收口**：读侧豁免窄窗口里只认 `fileType=platform` 的行，他租户头像等
+   业务私有文件平台面读不到（有意收口）；平台管理员确需取证业务文件时走租户面或新增口径。
+8. **无租户上下文时对象键会写成 `null/{yyyyMM}/{uuid}.{ext}`**：`assertCapacity` 把"无租户主体"当合法场景放行，
+   `storageKey` 却直接把 `TenantContextHolder.get()` 拼进键里——今天所有上传端点都在登录上下文中，
+   但这条内部直调路径没有防护。
+9. **`bizId` 不与业务单据核对**：附件可以挂任意 `bizType`/`bizId`，绑定关系不做存在性校验，
+   跨模块引用完整性由调用方自己保证。
+10. **SFTP 端口每次操作独立建连、不池化**：下载大文件时一条会话会活到流读完，
     吞吐受限是已知取舍（连接池在路线图里，没进首版）。
-13. **没有内容摘要**：`sys_file` 无 `sha256` 列，上传前后一致性、去重、完整性校验都无从谈起（MVP 明确不做）。
-14. **扩展名 → 响应类型映射硬编码在 Controller**，与配置的白名单是两份清单：
+11. **没有内容摘要**：`sys_file` 无 `sha256` 列，上传前后一致性、去重、完整性校验都无从谈起（MVP 明确不做）。
+12. **扩展名 → 响应类型映射硬编码在 Controller**，与配置的白名单是两份清单：
     放开新扩展名而不补映射，下载时只会得到 `application/octet-stream`。
-15. **测试数据有残留**：端到端用例有意保留上传的文件与元数据行（与阶段③流程测试同口径），
-    只有改配额与直插外来租户行的用例做恢复/清理。
 
 ## License
 
