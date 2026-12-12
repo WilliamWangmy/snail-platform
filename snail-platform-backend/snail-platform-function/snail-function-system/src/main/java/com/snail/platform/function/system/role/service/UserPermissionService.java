@@ -34,7 +34,7 @@ import org.springframework.stereotype.Service;
 @Service
 public class UserPermissionService implements UserAuthorityProvider {
 
-    /** 租户内超级管理员的角色标识,与 V4 种子和租户开通模板同口径 */
+    /** 租户内超级管理员的角色标识,与 V1 系统种子和租户开通模板同口径 */
     private static final String ADMIN_ROLE_CODE = "admin";
 
     /** 角色与菜单通用启用状态:0 正常 */

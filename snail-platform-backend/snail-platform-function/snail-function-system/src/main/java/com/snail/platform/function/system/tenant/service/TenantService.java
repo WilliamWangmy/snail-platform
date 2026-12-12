@@ -113,7 +113,7 @@ public class TenantService {
     /** 在线会话索引读:详情统计的在线数出口(tenant->user 登记边) */
     private final OnlineSessionService onlineSessionService;
 
-    /** 登录日志读:统计键丢失时的分端回填事实源(tenant->log 登记边,ArchitectureRulesTest 白名单) */
+    /** 登录日志读:统计键丢失时的分端回填事实源(tenant->log 登记边,登记在案的跨子域白名单) */
     private final SysLoginLogMapper loginLogMapper;
 
     /** Valkey 存取:分端登录统计键的读与自愈回填面(统计层设计 §5.6) */
@@ -159,7 +159,7 @@ public class TenantService {
         return PageResult.of(result.getRecords().stream().map(TenantVO::from).toList(), result.getTotal());
     }
 
-    /** 管理员登录名占用查询:与开通查重同口径——withoutTenant 全表、deleted 行也算占用;失焦即查的前端校验用 */
+    /** 管理员登录名占用查询:withoutTenant 摘掉租户圈定的跨租户口径(已删行被 @TableLogic 过滤不参与计数,复用仍靠 uk_user_username 数据库兜底);失焦即查的前端校验用 */
     public boolean adminUsernameExists(String username) {
         return TenantContextHolder.withoutTenant(() -> userMapper.selectCount(
                 Wrappers.<SysUser>lambdaQuery().eq(SysUser::getUsername, username))) > 0;
@@ -170,7 +170,7 @@ public class TenantService {
      * 内置文件类型字典 + 管理员并绑定)。
      * 租户行必须先 insert 拿到自增 tenantId,才能进 asTenant 窗口——后续每条 insert 的 tenant_id 由拦截器从这个上下文里取。
      * 管理员登录名先在全局口径下查重——username 全表唯一是"登录不选租户"的代价。
-     * 管理员口令不传即按 PasswordPolicy 随机生成,明文随响应返回一次、不落日志。
+     * 首任管理员口令由平台管理员自输(@NotBlank),服务端只按 PasswordPolicy 校验,不代生成、不回传口令。
      * 模板不复制 sys_role_menu:新租户开箱没有任何角色授权记录,见 insertBuiltinRole 的口径。
      */
     @Transactional
@@ -498,7 +498,7 @@ public class TenantService {
     }
 
     /**
-     * 复制内置角色,取值与 V4 种子逐列对齐(admin data_scope=1/sort=1,common data_scope=4/sort=2)。
+     * 复制内置角色,取值与 V1 系统种子逐列对齐(admin data_scope=1/sort=1,common data_scope=4/sort=2)。
      * is_system 恒为 1:内置角色只有种子与本处能造,RoleService 的写接口连这个字段都收不到。
      * 只落角色行、不配 sys_role_menu——新租户管理员靠语义 A(admin 且 is_system=1)隐式持有全部 scope=2 权限,
      * 平台面(scope=1)菜单本就不归租户管理员;common 能看什么,由新租户管理员自己勾。

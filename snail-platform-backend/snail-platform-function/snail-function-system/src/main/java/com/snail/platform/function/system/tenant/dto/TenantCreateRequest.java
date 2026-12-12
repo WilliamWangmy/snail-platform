@@ -11,8 +11,8 @@ import jakarta.validation.constraints.Size;
 import java.time.LocalDateTime;
 
 /**
- * 职责:新建租户契约。租户资料 + 五系统开通开关 + 配额 + 首任管理员账号一并提交,服务端同事务复制 V4 种子模板;
- * adminPassword 可空,不传由服务端随机生成。
+ * 职责:新建租户契约。租户资料 + 五系统开通开关 + 配额 + 首任管理员账号一并提交,服务端同事务复制 V1 系统种子模板(根组织/admin/common/内置文件类型字典);
+ * adminPassword 必填,由平台管理员自输,服务端只按 PasswordPolicy 校验,不代生成。
  * 上游:平台管理端表单;下游:TenantService.provision。
  * 口径:expireTime/accountLimit/storageLimitMb 为 null 表示不设限,0 不是不限;
  *      五开关不传按未开通(0)落库——开通语义是"平台管理员显式点开",缺省即关。

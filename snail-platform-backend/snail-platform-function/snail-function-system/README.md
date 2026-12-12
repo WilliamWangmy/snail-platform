@@ -49,7 +49,7 @@ com.snail.platform.function.system
 ├── menu/     菜单：全局目录（平台面），租户只授不建
 ├── dict/     字典：类型 + 数据项，租户各自维护
 ├── log/      日志：登录日志与操作日志的查询面 + 落库端口实现
-└── api/      跨模块出口：只有 UserBriefPort 一个契约
+└── api/      跨模块出口：UserBriefPort 与 LoginStatPort 两个契约
 ```
 
 每个子域内部固定五层，层名即职责，没有第六层：
@@ -62,7 +62,7 @@ mapper/      MyBatis-Plus BaseMapper 子接口，不写 XML
 dto/         record 形态的出入参与查询对象（VO 出参、*Request 入参、*Query 条件）
 ```
 
-两条机械护栏由 `snail-platform-start` 的 ArchUnit 测试在 `mvn package` 时执行，违反即构建失败：
+两条机械护栏目前靠人工评审约束（对应的 ArchUnit 自动化测试规划中、尚未在 `snail-platform-start` 落地）：
 
 1. **子域之间只准走登记在案的白名单边**，且 `dto` 契约任何方向都不互借。存量边：
    `user→role`（数据权限判定与授权读写）、`user→org`、`user→tenant`（归属与上限校验）、
@@ -87,7 +87,7 @@ dto/         record 形态的出入参与查询对象（VO 出参、*Request 入
 | --- | --- | --- |
 | `withoutTenant(supplier)` | 全表口径，不受当前租户圈定 | 登录名全表查重：`UserService` 建号、`TenantService.provision` 开通 |
 | `asTenant(id, supplier)` | 以目标租户身份读写 | `TenantService` 开通模板复制、租户级会话失效；`UserBriefService.enabledUsersOfTenant` 跨租户取收件人 |
-| `runAsEngineTenant(id, supplier)` | 流程引擎回调 | 本模块不调用；只准 workflow 的租户桥用，ArchUnit 单独钉住 |
+| `runAsEngineTenant(id, supplier)` | 流程引擎回调 | 本模块不调用；只准 workflow 的租户桥用（登记在案的旁路，评审纪律） |
 
 **ignore 清单**（`application.yml`）里的表拦截器不加条件，租户边界必须由 Service 显式钉：
 `sys_tenant`、`sys_user_role`、`sys_menu`、`sys_role_menu`、`sys_login_log`、`sys_oper_log`、
@@ -145,16 +145,16 @@ caffeine.spec: maximumSize=2000,expireAfterWrite=10m
 
 | 缓存 | 键 | 生产处 | 失效点 |
 | --- | --- | --- | --- |
-| `dictItem` | `tenantId:dictType` | `DictService.items` | 任何字典写操作 `allEntries` 全清 |
-| `menuTree` | 全量目录树单键 | `MenuService.tree` | 菜单增/改/删 `allEntries` 全清，并连带清 `userPerms` |
-| `orgSubtree` | `tenantId:orgId` | `OrgQueryService.subtreeIds` | 组织新增/移动/删除 `allEntries` 全清 |
+| `dictItem` | `tenantId:dictType` | `DictService.items` | 任何字典写操作按键点清受影响的 `tenantId:dictType` |
+| `menuTree` | 全量目录树单键 | `MenuService.tree` | 菜单增/改/删全量清空，并连带清 `userPerms` |
+| `orgSubtree` | `tenantId:orgId` | `OrgQueryService.subtreeIds` | 组织新增/移动/删除全量清空（经 `CacheEvictor`，提交后执行） |
 | `userPerms` | `userId` | `UserPermissionService.authoritiesOf` | 用户停用启用/删除/重新授权、角色状态或删除、菜单与授权变更 |
-| `userSession` | `userId` | `UserSessionService` | 用户与组织资料、角色变更、租户资料与状态 |
+| `userSession` | `tenantId:userId` | `UserSessionService` | 用户与组织资料、角色变更、租户资料与状态 |
 | `tenantConfig` | — | 本模块未使用 | 声明位，供后续租户级配置消费 |
 
-一个反复踩到的点：**`userSession` 以用户 ID 为键，租户或角色维度没有可点清的那一点**，
-所以 `TenantService.update/changeStatus` 与 `RoleService` 的写方法只能 `allEntries=true` 全清。
-角色变更选择"按角色反查用户不如全清便宜，且不会漏"。
+一个反复踩到的点：**`userSession` 以用户为键，租户或角色维度没有单键可点清**。
+租户/角色维度的变更按"反查受影响用户再逐键点清"实现（`CacheEvictor.evictEach`，提交后执行），
+而非全清；角色变更点清持有人，已删/未登录用户点清为空操作，TTL 10 分钟兜底。
 
 另一个口径：**登录人快照的最小化就是吊销机制的一半**。`UserSessionService` 在用户已停用、租户不存在/停用/到期时
 返回不含 `tokenVersion` 的最小快照，认证过滤器据此判会话无效——停用不必等令牌自然过期。
@@ -181,7 +181,7 @@ caffeine.spec: maximumSize=2000,expireAfterWrite=10m
   唯一的删除动作是按保留期清历史（`system:operlog:clean` / `system:loginlog:clean`，1m/6m/1y 三档，
   分批 1000 行独立提交），清除本身经 `@OperLog` 落一条 DELETE 审计。
 - 登录日志的写路径在 `snail-function-auth` 的登录链（`AuthService.writeLoginLog`），留痕写失败不阻断登录响应；
-  本模块的 `LoginLogService` 是纯读侧。
+  本模块的 `LoginLogService` 除按保留期清历史（clean）外是纯读侧。
 - 查询侧显式钉租户边界：无 `platform:operlog:all` / `platform:loginlog:all` 者锁本租户（请求里的 `tenantId` 参数一概不认），
   持有者可按租户筛，不筛即跨租户全量。`tenant_id=0` 的行（登录链还没定位到用户就失败）只有平台侧看得见。
 
@@ -213,7 +213,7 @@ caffeine.spec: maximumSize=2000,expireAfterWrite=10m
 | 字段 | 取值 |
 | --- | --- |
 | `menu_type` | 1 目录、2 菜单、3 按钮 |
-| `target` | 1 站内（admin 菜单树）、2 数据大屏（dashboard 菜单树，admin 仅配置）、3 外链（新标签打开完整 URL） |
+| `target` | 1 管理端（admin 菜单树）、2 数据大屏（dashboard 菜单树，admin 仅配置）、3 外链（新标签打开完整 URL）、4 流程端、5 移动端、6 监控端（monitor 静态路由的权限树载体，不参与导航渲染） |
 | `scope` | 1 平台、2 租户 |
 | `visible` | 0 显示、1 隐藏（只影响导航渲染，按钮固定 0） |
 | `status` | 0 正常、1 停用（停用后该节点及子树退出菜单树与权限解析） |
@@ -230,14 +230,14 @@ caffeine.spec: maximumSize=2000,expireAfterWrite=10m
   1. 校验 `tenant_code` 全局不重复、`adminUsername` 全表不重复（`withoutTenant` 摘掉租户圈定才看得见别的租户占的名）、口令过 `PasswordPolicy`；
   2. `insert` 租户行拿到自增 `tenantId`（必须先 insert，后续每条 insert 的 `tenant_id` 由拦截器从这个上下文取）；
   3. `asTenant(newTenantId)` 窗口内复制模板：根组织（名沿用租户名，`parent_id=0` / `ancestors='0'`）、
-     内置角色 `admin`（`data_scope=1`）与 `common`（`data_scope=4`）、管理员账号并绑定 `admin`；
+     内置角色 `admin`（`data_scope=1`）与 `common`（`data_scope=4`）、内置文件类型字典 `sys_file_type`、管理员账号并绑定 `admin`；
   4. 返回新租户 ID。
 - **不复制 `sys_role_menu`**：新租户开箱没有任何授权记录。新租户管理员靠语义 A 隐式持有全部租户面权限；
   平台面菜单本就不归租户管理员；`common` 能看什么由新租户管理员自己勾。
 - **`actor` 口径**：`asTenant` 只切租户不切操作者，新租户根组织与首任管理员的 `create_by` 是执行开通的平台管理员——
   留痕指向开通人比指向"虚构的自创建"更有价值。
-- **停用与到期**：`update` 只在"正常转停用"或"到期时间变更"时推 `token_version` 作废存量令牌；
-  `changeStatus` 幂等短路（状态未变不写库），但方法上的 `@CacheEvict` 照常执行一次全清。重新启用不回填版本号，
+- **停用与到期**：`update` 在"正常转停用"、"到期时间变更"或"任一系统开关 1→0（资格收口）"时推 `token_version` 作废存量令牌；
+  `changeStatus` 幂等短路（状态未变直接 return，不写库也不碰缓存）。重新启用不回填版本号，
   停用期间被作废的令牌不会复活，该租户用户必须重新登录。
 - 销户（`deleted`）是平台侧运维动作，本模块不提供入口。
 
@@ -270,7 +270,7 @@ caffeine.spec: maximumSize=2000,expireAfterWrite=10m
   - 七类定点操作（详情、改档、停用启用、删除、重置口令、强制下线、分配角色）必须过 `requireUserInScope`；
     建号与调岗还需目标组织可授权；分配的角色档位不得宽于操作者自身最宽档。
 - **`UserSessionService`**：登录人富快照的唯一解析实现（人在 `sys_user`、组织名在 `sys_org`、租户名在 `sys_tenant`，
-  角色取启用角色按 `sort`/`roleId` 升序），按用户 ID 整体缓存；同时是 framework-security 的 `LoginUserProvider` 实现。
+  角色取启用角色按 `sort`/`roleId` 升序），按 `tenantId:userId` 两段键整体缓存；同时是 framework-security 的 `LoginUserProvider` 实现。
 - **`OnlineSessionService`**：framework-security 的 `SessionHeartbeatPort` 实现。每个认证请求一次心跳，
   `SETEX` 会话键（30 分钟滑动，首见时间跨心跳保留，否则算不出会话时长）+ Lua 原子 `SADD`/`EXPIRE` 租户索引；
   异常全吞、告警每 100 次限频一条——Redis 抖动不阻断业务请求。列表按索引取人、内存分页，索引里残留的过期成员当不在线过滤掉。
@@ -278,9 +278,8 @@ caffeine.spec: maximumSize=2000,expireAfterWrite=10m
 - **`PasswordPolicy`**：口令强度的服务端单点口径——长度 8-20、四类字符（大写、小写、数字、特殊符号）全含、
   拒绝空白字符与常见弱口令黑名单，校验顺序为长度 → 空白 → 黑名单 → 字符类。
   新增用户、重置口令、自助改密、强制改密、租户开通五条写路径共用，前端 `validatePassword` 同序同文案。
-  DTO 的 `@Size` 只做同区间兜底；重置口令的报文不再携带口令，改由服务端 `PasswordPolicy.generate()` 随机生成、
-  密文仅随本次响应返回一次（`PasswordTransferCipher` 以 AES-256-GCM 加密，键名仍挂 `password` 供审计脱敏；
-  管理端用同值密钥解密展示，管理员复制后线下交付，不落日志）。
+  DTO 的 `@Size` 只做同区间兜底；重置口令由管理员自输新口令（请求体携带明文，走 HTTPS，不落日志），
+  服务端按 `PasswordPolicy` 校验后 BCrypt 落库，响应只回 `R<Void>`，不回传任何口令。
 - **`ProfileService`**：本人档案、自助改资料（只改白名单字段）、自助改密、强制改密、下线自己。
   改密防爆破：原密码错按用户计数锁定（5 次 / 10 分钟，`SnailRateGuard` 原子计数）；
   改密成功 = 口令更新 + `password_modify_time` 落当前时间 + `token_version` 自增同语句 + `userSession` 失效，全部存量令牌下一次请求即 401。
@@ -322,7 +321,7 @@ caffeine.spec: maximumSize=2000,expireAfterWrite=10m
 
 源码：[`dict/`](src/main/java/com/snail/platform/function/system/dict)
 
-- 类型 + 数据项两级，租户各自维护，无跨租户并集；唯一内置类型 `sys_file_type`（文件类型）由存储域 `V2` 种子与租户开通模板（`is_system=1`）提供，默认数据项 平台文件(`platform`)——内置类型与其数据项不可删除，字典值仍可维护。
+- 类型 + 数据项两级，租户各自维护，无跨租户并集；唯一内置类型 `sys_file_type`（文件类型）由存储域 `V2` 种子与租户开通模板（`is_system=1`）提供，默认数据项 平台文件(`platform`)、头像(`avatar`)、业务文件(`business`)——内置类型与其数据项不可删除，字典值仍可维护。
 - 守护口径：`dict_type` 建后不可改、租户内唯一（含已删记录）；`dict_value` 建后不可改、同类型内唯一（含已删记录）；
   停用类型或停用数据项都不进入下拉解析。删类型同事务逻辑删其数据项。
 - 查询条件与可空列共用一把尺子：**空串一律折成 `null`**——前者据此不拼 `like`，后者据此把"清空"落库。
@@ -333,7 +332,7 @@ caffeine.spec: maximumSize=2000,expireAfterWrite=10m
 
 源码：[`log/`](src/main/java/com/snail/platform/function/system/log)
 
-纯读侧 + 一个写端口实现，管线细节见[主线 4](#4-留痕)。
+查询/导出/清除 + 一个写端口实现，管线细节见[主线 4](#4-留痕)。
 
 - `DbOperLogSink`：framework-log 的 `OperLogSink` 实现，经 `OperLogConverter` 映射进 `sys_oper_log`。
 - `OperLogService`：分页、详情取证、xlsx 导出。排序按自增 `id` 倒序——同一毫秒的多条日志翻页不会漂。
@@ -352,12 +351,14 @@ caffeine.spec: maximumSize=2000,expireAfterWrite=10m
 | 子域 | 方法 路径 | 权限码 | 说明 |
 | --- | --- | --- | --- |
 | 租户 | `GET /system/tenant/page` | `platform:tenant:list` | 全平台租户分页 |
-| | `POST /system/tenant` | `platform:tenant:create` | 开通租户（模板复制；管理员口令可空，服务端生成并随响应返回密文一次） |
-| | `GET /system/tenant/admin-username-exists` | `platform:tenant:create` | 管理员登录名占用查询（全表口径含已删；失焦即查，保存仍会再拦） |
+| | `POST /system/tenant` | `platform:tenant:create` | 开通租户（模板复制；首任管理员口令由平台管理员自输，服务端按 PasswordPolicy 校验，响应只回租户 ID） |
+| | `GET /system/tenant/admin-username-exists` | `platform:tenant:create` | 管理员登录名占用查询（跨租户全表口径；失焦即查，保存仍会再拦） |
+| | `GET /system/tenant/{tenantId}` | `platform:tenant:list` | 详情（五开关/存储配额随行，详情抽屉与修改回显共用） |
+| | `GET /system/tenant/{tenantId}/usage-stats` | `platform:tenant:list` | 使用统计（用户五项计数+五端登录/使用率） |
 | | `PUT /system/tenant/{tenantId}` | `platform:tenant:update` | 修改资料（整份覆盖） |
 | | `PUT /system/tenant/{tenantId}/status` | `platform:tenant:update` | 停用/启用 |
 | 组织 | `GET /system/org/tree` | `system:org:list` | 当前可见集内的整棵树 |
-| | `GET /system/org/{orgId}/subtree` | `system:org:list` | 子树 ID 清单（含自身） |
+| | `GET /system/org/{orgId}/subtree` | `system:org:list` | 子树 ID 清单（含自身，限当前数据权限可见集） |
 | | `POST /system/org` | `system:org:create` | 新增子节点 |
 | | `PUT /system/org/{orgId}` | `system:org:update` | 改名/排序/停用启用 |
 | | `PUT /system/org/{orgId}/move` | `system:org:update` | 移动（`ancestors` 整体重写 + 环校验） |
@@ -365,13 +366,16 @@ caffeine.spec: maximumSize=2000,expireAfterWrite=10m
 | 用户 | `GET /system/user/page` | `system:user:list` | 按 data_scope 开窗 |
 | | `GET /system/user/username-exists` | `system:user:create` | 登录名占用查询（全表口径含已删；失焦即查，保存仍会再拦） |
 | | `GET /system/user/{userId}` | `system:user:list` | 详情含授权角色集 |
-| | `POST /system/user` | `system:user:create` | 新增（含建号即授权，受 `account_limit`；口令可空，服务端生成并随响应返回密文一次） |
+| | `POST /system/user` | `system:user:create` | 新增（含建号即授权，受 `account_limit`；口令由管理员自输，响应只回新用户 ID） |
 | | `PUT /system/user/{userId}` | `system:user:update` | 修改 |
-| | `PUT /system/user/{userId}/password` | `system:user:reset-password` | 重置口令（服务端生成，返回密文一次） |
+| | `PUT /system/user/{userId}/password` | `system:user:reset-password` | 重置口令（管理员自输新口令；`password_modify_time` 置 NULL、令牌版本前推） |
 | | `PUT /system/user/{userId}/status` | `system:user:update` | 停用/启用（不许对自己） |
 | | `POST /system/user/{userId}/force-logout` | `system:user:kick` | 强制下线 |
 | | `DELETE /system/user/{userId}` | `system:user:delete` | 逻辑删（同事务清授权） |
 | | `PUT /system/user/{userId}/roles` | `system:user:assign-role` | 分配角色（全量覆盖） |
+| | `GET /system/user/{userId}/identities` | `system:user:list` | 第三方身份绑定列表 |
+| | `GET /system/user/import-template` | `system:user:import` | 用户导入模板下载（xlsx） |
+| | `POST /system/user/import` | `system:user:import` | 用户批量导入 |
 | 角色 | `GET /system/role/page` | `system:role:list` | 分页 |
 | | `POST /system/role` | `system:role:create` | 新增（档位不得宽于操作者） |
 | | `PUT /system/role/{roleId}` | `system:role:update` | 修改 |
@@ -383,10 +387,11 @@ caffeine.spec: maximumSize=2000,expireAfterWrite=10m
 | | `POST /system/menu` | `platform:menu:create` | 新增节点 |
 | | `PUT /system/menu/{menuId}` | `platform:menu:update` | 修改（三元组与权限码不可改） |
 | | `DELETE /system/menu/{menuId}` | `platform:menu:delete` | 内置或有下级即拒 |
-| | `GET /system/menu/current` | 任何登录用户 | 当前用户菜单树（`target=1` 站内 / `2` 大屏） |
+| | `GET /system/menu/current` | 任何登录用户 | 当前用户菜单树（`target=1` 管理端 / `2` 大屏 / `4` 流程端 / `5` 移动端） |
 | 字典 | `GET /system/dict/type/page` | `system:dict:list` | 类型分页 |
 | | `POST /system/dict/type` | `system:dict:create` | 新增类型 |
 | | `PUT /system/dict/type/{dictId}` | `system:dict:update` | 修改（`dict_type` 不可改） |
+| | `PUT /system/dict/type/{dictId}/status` | `system:dict:update` | 停用/启用类型 |
 | | `DELETE /system/dict/type/{dictId}` | `system:dict:delete` | 级联逻辑删数据项 |
 | | `GET /system/dict/data/page` | `system:dict:list` | 数据分页（须指定类型） |
 | | `POST /system/dict/data` | `system:dict:create` | 新增数据 |
@@ -398,31 +403,41 @@ caffeine.spec: maximumSize=2000,expireAfterWrite=10m
 | | `GET /system/log/oper/page` | `system:operlog:list` | 分页；跨租户需 `platform:operlog:all` |
 | | `GET /system/log/oper/{id}` | `system:operlog:list` | 详情（`param`/`result` 已脱敏全文） |
 | | `GET /system/log/oper/export` | `system:operlog:export` | xlsx，超 5 万行拒 |
+| | `GET /system/log/login/my` | 任何登录用户 | 本人登录日志分页（个人中心，只看自己） |
+| | `POST /system/log/login/clean` | `system:loginlog:clean` | 按保留期清历史（1m/6m/1y，分批 1000 行） |
+| | `GET /system/log/oper/my` | 任何登录用户 | 本人操作日志分页（个人中心，只看自己） |
+| | `POST /system/log/oper/clean` | `system:operlog:clean` | 按保留期清历史（1m/6m/1y，分批 1000 行） |
 | 在线 | `GET /system/online/page` | `system:online:list` | 本租户在线列表 |
 | | `POST /system/online/{userId}/kick` | `system:online:kick` | 强制下线 |
 | 个人中心 | `GET /system/profile` | 任何登录用户 | 本人档案 |
 | | `PUT /system/profile` | 任何登录用户 | 改昵称/邮箱/手机号 |
 | | `POST /system/profile/password` | 任何登录用户 | 改口令（成功后全设备重登） |
 | | `POST /system/profile/force-logout` | 任何登录用户 | 下线自己的全部会话 |
+| | `GET /system/profile/identities` | 任何登录用户 | 本人第三方身份绑定列表 |
+| | `DELETE /system/profile/identities/{id}` | 任何登录用户 | 解绑一条第三方身份 |
+| | `POST /system/profile/password/force-change` | 任何登录用户 | 强制改密（待改密用户专用） |
 
 内置权限码的种子清单在 `V1__init_system.sql`；文件面、流程面、第三方面的菜单权限码在 `V2`、`V3`、`V4`，种子按域分文件、与各域建表同文件。
 
 ## 跨模块契约
 
-`api` 包是模块对外的唯一出口，目前只有一个契约：
+`api` 包是模块对外的唯一出口，目前有两个契约（`UserBriefPort` 与登录统计的 `LoginStatPort`）：
 
 ```java
 // com.snail.platform.function.system.api.UserBriefPort
 List<UserBrief> briefs(Collection<Long> userIds);   // 当前租户口径；不存在/跨租户的 ID 直接缺席，不报错
 List<UserBrief> enabledUsersOfTenant(Long tenantId); // 平台公告扇出；租户不存在/停用抛业务拒绝
 List<Long> enabledUserIdsOfRole(Long roleId);        // 流程待办按候选角色扇出；无人即空集
+
+// com.snail.platform.function.system.api.LoginStatPort（monitor 消费）
+// 分端登录用户统计与日活跃统计的只读出口
 ```
 
 `UserBrief` 是**发送时刻的快照原料**：`notify` / `workflow` 拿到后自行落快照列，不回查用户档案——
 三年后翻出一条公告的收件人，显示的仍应是当时那个人叫什么。
 `email`/`phone` 属出站通道寻址，只在平台内部流转，不进任何对外接口出参。
 
-新增跨模块契约时：接口进 `api` 包，实现留在子域内，并在 `ArchitectureRulesTest` 的 `API_PACKAGE_ENFORCED` 上登记调用方模块。
+新增跨模块契约时：接口进 `api` 包，实现留在子域内，并在架构纪律白名单上登记调用方模块。
 存量例外（`auth→system` 整体豁免、`storage` 直读 `SysTenantMapper` 取存储配额）是登记在案的债务，不是可以效仿的先例。
 
 ## 使用方法
@@ -433,7 +448,7 @@ List<Long> enabledUserIdsOfRole(Long roleId);        // 流程待办按候选角
 
 ```bash
 cd snail-platform-backend
-mvn clean install                                    # 含 ArchUnit 纪律校验
+mvn clean install
 mvn -pl snail-platform-start spring-boot:run          # dev profile，连本机 MySQL + Valkey/Redis
 ```
 
@@ -443,7 +458,7 @@ mvn -pl snail-platform-start spring-boot:run          # dev profile，连本机 
 mvn -q -pl snail-platform-function/snail-function-system -am -DskipTests compile
 ```
 
-首次启动 Flyway 会依次执行 `V1`（系统）→ `V2`（文件）→ `V3`（流程）→ `V4`（第三方接入），每个文件建表与种子合一。
+首次启动 Flyway 会依次执行 `V1`（系统）→ `V2`（存储）→ `V3`（工作流）→ `V4`（外部）→ `V5`（监控）→ `V6`（系统增量），每个文件建表与种子合一。
 `dev` profile 下 admin 口令用开发占位密文（即 `admin123` 的 BCrypt）；`prod` 必须提供 `SNAIL_SEED_ADMIN_PASSWORD`
 （**BCrypt 密文而非明文**，用与业务侧一致的 Hutool `BCrypt.hashpw(明文)` 离线生成），缺失则迁移失败、启动被拦。
 
@@ -482,11 +497,11 @@ curl -s -H "Authorization: Bearer $TOKEN" \
 
 1. 建包 `system/<子域>/{controller,entity,mapper,dto,service}`，实体按租户归属选 `TenantAuditedEntity` 或 `AuditedEntity`。
 2. 建表脚本：系统域的列与索引追加进 `V1`；若已在跑过的环境上线，另起增量脚本，不改历史脚本的正文（Flyway 校验和）。
-3. 权限码按三段式命名，菜单与按钮节点写进 `V4` 种子（平台面节点记得补 `sys_role_menu`，或依赖文末的 `scope=1` 全选段自动覆盖）。
+3. 权限码按三段式命名，菜单与按钮节点写进系统域种子（`V1` 或另起系统增量脚本，如 `V6` 先例；平台面节点记得补 `sys_role_menu`，或依赖文末的 `scope=1` 全选段自动覆盖）。
 4. Service 层定口径：唯一键冲突折业务拒绝、写侧过定点闸、列表侧开窗、失效点标 `@CacheEvict`。
-   两处以上 Mapper 写调用必须显式 `@Transactional`，否则 ArchUnit 拦下。
+   两处以上 Mapper 写调用必须显式 `@Transactional`。
 5. Controller 只放契约：`@PreAuthorize` 权限码、`@Operation` 摘要、写端点挂 `@OperLog(module, businessType)`。
-6. 需要跨子域读别的子域？先往 `ArchitectureRulesTest.ALLOWED_SYSTEM_EDGES` 加边并写清理由，再改代码。
+6. 需要跨子域读别的子域？先在架构纪律白名单登记新边并写清理由，再改代码。
 7. 前端补 `src/api/<子域>.ts` + `src/views/...`，菜单节点的 `component` 字段填的就是这个视图路径。
 
 ### 给业务模块加数据权限
@@ -498,9 +513,16 @@ curl -s -H "Authorization: Bearer $TOKEN" \
 
 ## 验证手段
 
-集成测试都住在 `snail-platform-start`（唯一装配点，能起完整上下文），与本模块相关的：
+- **本模块无独立单测**；`snail-platform-start` 尚无 `src/test`，下表所列的集成测试与架构纪律测试
+  （`ArchitectureRulesTest`、`SourceDisciplineTest` 等）均为规划项、尚未落地——验证以编译与本机手工调用为主：
+- 模块编译：`mvn -q -pl snail-platform-function/snail-function-system -am -DskipTests compile`；
+- 全量回归：`mvn -pl snail-platform-start test`（测试落地后生效；需本机 MySQL 与 Valkey，
+  并以 `SNAIL_DB_*` 环境变量注入口令）；
+- 前端类型：`cd ../snail-platform-frontend-admin && npx vue-tsc -b`。
 
-| 测试 | 覆盖的主线 |
+规划中的集成测试应覆盖的主线（实现时按此验收）：
+
+| 测试（规划名） | 覆盖的主线 |
 | --- | --- |
 | `system/SysManagementFlowTest` | 租户/组织/用户/角色 CRUD 主链路 |
 | `system/DataScopeFlowTest`、`DataScopeGuardFlowTest` | 四档数据权限的开窗与定点闸 |
@@ -510,18 +532,7 @@ curl -s -H "Authorization: Bearer $TOKEN" \
 | `system/QueryContractFlowTest` | 查询契约（空串折 null、分页上限） |
 | `system/SelfSecurityFlowTest` | 自我保护（不许停用自己/删自己） |
 | `auth/LoginFlowTest`、`AuthSessionFlowTest` | 登录链与本模块端口的接缝 |
-| `framework/SensitiveDataMaskerTest` | 日志脱敏 |
 | `architecture/ArchitectureRulesTest`、`SourceDisciplineTest` | 分层与源文件纪律 |
-
-```bash
-mvn -q -pl snail-platform-function/snail-function-system -am -DskipTests compile   # 本模块编译
-mvn -pl snail-platform-start test                                                  # 纪律 + 行为，一条命令全跑
-cd ../snail-platform-frontend-admin && npx vue-tsc -b                               # 前端类型
-```
-
-`*FlowTest` 都带 `@EnabledIfEnvironmentVariable(named = "SNAIL_DB_USERNAME")`：它们要本机 MySQL 与 Valkey，
-并注入 `SNAIL_DB_*` 口令；**变量没设时整类直接跳过而不是失败**，所以"测试全绿"之前要先确认它们真的跑了。
-ArchUnit 与源文件纪律不依赖外部服务，离线也能拦。
 
 ## 已知边界与注意事项
 
@@ -529,14 +540,14 @@ ArchUnit 与源文件纪律不依赖外部服务，离线也能拦。
 
 1. **唯一键不随逻辑删除释放**。想复用旧登录名 / `tenant_code` / `role_code` / `perm_code` / 字典键，只能由 DBA 手工清行；
    业务侧一律表现为"已存在"，这是口径而非 bug。
-2. **`userSession` 键粒度是用户**，所以租户维度与角色维度的变更只能 `allEntries` 全清。
-   改一次租户资料就清一次全站会话快照缓存——低频操作，可接受，但别误以为它按租户点清。
-3. **`@CacheEvict` 在幂等短路路径上照样执行**。`changeStatus` 状态未变直接 `return`，那次请求仍会全清 `userSession`。
+2. **`userSession` 键粒度是 `tenantId:userId`**，租户/角色维度没有单键可点清——变更按"反查受影响用户
+   再逐键点清"实现（`CacheEvictor.evictEach`，提交后执行），已删/未登录用户点清为空操作，TTL 10 分钟兜底。
+3. **幂等短路路径不碰缓存**。`changeStatus` 状态未变直接 `return`，那次请求不写库也不点清任何缓存。
 4. **吊销是"下一次请求生效"**，不是长连接断开。若上线 WebSocket/SSE，需要另设推送口。
 5. **`POST /system/profile/force-logout` 是本模块唯一没挂 `@OperLog` 的动作端点**，其余写端点全留痕。
 6. **`sys_login_log.tenant_id = 0` 的确切语义**是"登录链还没定位到用户就失败了"（验证码先行、锁定拦截、账号不存在），
    不是"归属不明的失败"。`V1` 的列注释仍写着旧措辞，历史脚本不能就地改（Flyway 校验和），以本节为准。
-   同一个陈旧指代也在 `TenantService.provision` 的注释里：它写"复制 V2 种子模板"，迁移基线重排后系统种子是 `V4`。
+   注释里曾经的陈旧迁移序号引用（"V4 种子"实为 V1 系统种子）已按 V1 更正；V2 的字典种子引用本身是对的（V2 是存储域的 `sys_file_type` 种子）。
 7. **`tenantConfig` 缓存在名单里声明但本模块无读写点**，是给后续租户级配置留的位；新增缓存名必须改
    `application.yml` 单点声明，不要在业务侧自建。
 8. **分页与导出各有硬阈值**：`pageSize` 契约层 `@Max(200)`、SQL 层 `pagination.max-limit: 500`；
@@ -548,7 +559,7 @@ ArchUnit 与源文件纪律不依赖外部服务，离线也能拦。
     平台面只认授权行意味着**新增 `scope=1` 节点后必须给平台管理员补 `sys_role_menu`**，否则连平台管理员自己都点不到。
 11. **跨模块边只有两笔登记在案的存量**：`auth→system`（整体豁免，登录链直取本模块的端口实现）与
     `storage→tenant`（直读 `SysTenantMapper` 取存储配额的单一只读边）。本模块对外只经 `api` 包给契约。
-    想长出第三笔边需要走人工裁决，ArchUnit 不会自动放行——它防的就是"第二条边悄悄长出来"。
+    想长出第三笔边需要走人工裁决并在架构纪律白名单登记——防的就是"第二条边悄悄长出来"。
 
 ## License
 

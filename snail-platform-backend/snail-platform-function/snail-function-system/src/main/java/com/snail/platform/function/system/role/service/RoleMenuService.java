@@ -271,7 +271,7 @@ public class RoleMenuService {
      * 三道闸从外到内:①角色存在性(租户窗口)②平台面资格 ③码集包含——历史缺口是③,
      * 持 assign-menu 但业务码极窄的操作者可以把整棵树铺进自己角色,下一请求即生效(见 B2-02)。
      * 内置角色(is_system=1)在此之上再加一道:持平台码者整包替换时不得让平台面授权净减少
-     * (见 B2-04,与 RoleService.requireBuiltinReadOnly 同一把尺);无平台码者走的删除口本就排除平台行。
+     * (见 B2-04,是 requireBuiltinReadOnly 写禁之外对授权口单独设计的内置角色保护);无平台码者走的删除口本就排除平台行。
      */
     @Transactional
     public void assign(Long roleId, List<Long> menuIds) {

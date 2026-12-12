@@ -33,7 +33,7 @@ import org.springframework.web.bind.annotation.RestController;
 
 /**
  * 职责:平台侧租户管理入口——列表、开通、资料修改、停用/启用;不提供删除(销户是运维动作,页面不给入口)。
- * 上游:平台管理端;下游:TenantService。四个端点全挂 platform:tenant:* 权限码,仅有平台角色显式授权者可达。
+ * 上游:平台管理端;下游:TenantService。七个端点全挂 platform:tenant:* 权限码,仅有平台角色显式授权者可达。
  * 多租户关闭(snail.db.tenant.enabled=false)时整个入口不注册,/system/tenant/** 自然 404;
  * platform:tenant:list 权限码仍保留——平台文件等平台面功能复用该码,权限体系不随开关收口。
  */
@@ -47,7 +47,7 @@ public class TenantController {
     /** 租户业务服务 */
     private final TenantService tenantService;
 
-    /** 一次性口令的传输加密 */
+    /** 租户业务服务 */
     public TenantController(TenantService tenantService) {
         this.tenantService = tenantService;
     }
@@ -74,7 +74,7 @@ public class TenantController {
     }
 
     @PreAuthorize("hasAuthority('platform:tenant:create')")
-    @Operation(summary = "管理员登录名占用查询(全表口径,含已删行;失焦即查用,保存时服务端仍会再拦)")
+    @Operation(summary = "管理员登录名占用查询(跨租户全表口径;失焦即查用,保存时服务端仍会再拦)")
     @GetMapping("/admin-username-exists")
     public R<Boolean> adminUsernameExists(@RequestParam @NotBlank(message = "请输入管理员登录名")
                                           @Size(min = 3, max = 30, message = "登录名长度 3-30")

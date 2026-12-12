@@ -12,11 +12,11 @@ import org.springframework.stereotype.Service;
 
 /**
  * 职责:组织树的只读端口——按 ID 取节点、子树 ID 清单(orgSubtree 缓存的唯一生产处)、后代行查询。
- * 刻意不开数据权限窗口:subtreeIds 同时是档位三的组织臂数据源,若被权限谓词二次过滤,
+ * 刻意不开数据权限窗口:subtreeIds 同时是档位三的组织子树数据源,若被权限谓词二次过滤,
  * 判定就会拿自己的结果当输入(自我循环),可见集还会随每次判定收缩。
  * 因此本类只服务"组织树本身长什么样",谁能看到哪几棵由 OrgService 的闸门负责。
- * 上游:OrgService(写侧取行与前置检查)、DataScopeService(档位三取子树)、OrgController 的只读端点;
- * 下游:sys_org 单表读,租户圈定由拦截器完成。失效由 OrgService 的写方法统一 @CacheEvict。
+ * 上游:OrgService(写侧取行与前置检查,页面读侧 tree/subtree 经其实现)、DataScopeService(档位三取子树);
+ * 下游:sys_org 单表读,租户圈定由拦截器完成。失效由 OrgService 的写方法经 CacheEvictor 全量清空(提交后执行)。
  * 不做:不写库、不开数据权限窗口、不判权限。
  */
 @Service
@@ -39,7 +39,7 @@ public class OrgQueryService {
     }
 
     /**
-     * 子树 ID 清单(含自身):档位 A 的数据源,orgSubtree 缓存按 (租户, 组织) 双段键。
+     * 子树 ID 清单(含自身):数据权限档位 3 的数据源,orgSubtree 缓存按 (租户, 组织) 双段键。
      * 树变更即全量失效——组织体量小,全清比逐键跟踪便宜且不会漏;TTL 10 分钟兜底外部直改库。
      */
     @Cacheable(cacheNames = "orgSubtree",

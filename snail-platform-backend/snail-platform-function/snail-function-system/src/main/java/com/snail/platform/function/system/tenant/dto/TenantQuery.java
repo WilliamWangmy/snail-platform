@@ -6,7 +6,7 @@ import jakarta.validation.constraints.Max;
 import jakarta.validation.constraints.Min;
 
 /**
- * 职责:租户分页/导出共用查询契约。分页参数超过三个即收敛成对象,page 与 export 走同一口径。
+ * 职责:租户分页查询契约。查询参数收敛成对象,page 口径唯一(租户域无导出端点)。
  * 上游:TenantController 的 GET 查询参数绑定;下游:TenantService.page。
  * 口径:name 为模糊匹配,null/空白视为不限;status 取值 0 正常 1 停用,null 不限;
  * 实现 framework-core PageQuery,分页对象由 PageAssembler 单点装配。

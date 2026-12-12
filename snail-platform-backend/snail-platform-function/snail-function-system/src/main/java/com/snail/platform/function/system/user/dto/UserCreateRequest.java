@@ -10,7 +10,7 @@ import java.util.List;
 
 /**
  * 职责:新增用户契约。username 全局唯一(登录不选租户的代价),查重在服务端按全表口径做;
- * roleIds 可选,提交即在建号同事务内完成授权;password 可空,不传由服务端随机生成。
+ * roleIds 可选,提交即在建号同事务内完成授权;password 必输(管理员自输,可点前端生成按钮),服务端按 PasswordPolicy 校验。
  * 上游:用户管理页面;下游:UserService.create。
  */
 @Schema(description = "新增用户请求")

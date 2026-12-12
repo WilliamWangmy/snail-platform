@@ -28,12 +28,12 @@ import org.springframework.transaction.annotation.Transactional;
 /**
  * 职责:组织树写侧与页面读侧——整棵返回、新增子节点、改属性、移动(子树 ancestors 前缀整体替换+环校验)、
  * 删除前置检查,以及对外的子树清单入口。行的读取与子树缓存住在 OrgQueryService,本类只管"能不能动"和"怎么动"。
- * 数据权限口径(整改线 Phase 5,补 Phase 2 残留 2):读侧 tree() 与子树清单经可见集开窗过滤,
+ * 数据权限口径:读侧 tree() 与子树清单经可见集开窗过滤,
  * 写侧四个入口一律先过 requireOrgInScope 定点闸——与 UserService.requireUserInScope 同一把尺子;
  * 新增按父节点判可见,因为操作者看得见父节点才有资格往它下面挂。
  * 由此带来的收缩是设计而非漏洞:档位 2(本组织)只看得见自己那一个节点,它在下面新建的子女要等档位放宽才可见。
  * ancestors 是硬约束口径:新增/移动都在本服务内维护,任何写入路径不许绕过;它同时是数据权限档位 3
- * 与业务库单据子树查询(档位 A)的地基。
+ * 与业务单据子树查询的地基。
  * 上游:OrgController;下游:OrgQueryService(读)、DataScopeService(可见性判定)、sys_org 写、sys_user 删除前检查。
  * 不做:不产权限谓词(只消费 DataScopeService 的判定结果)、不直连子树缓存的读(经只读端口)。
  */

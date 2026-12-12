@@ -18,7 +18,7 @@ public class LoginLogExportRow {
     @ExcelProperty("日志ID")
     private Long id;
 
-    /** 归属租户,0=归属不明 */
+    /** 归属租户,0=登录链未定位到用户 */
     @ExcelProperty("租户")
     private Long tenantId;
 

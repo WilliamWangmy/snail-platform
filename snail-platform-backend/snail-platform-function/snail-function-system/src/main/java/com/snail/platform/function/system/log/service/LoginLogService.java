@@ -25,7 +25,7 @@ import org.springframework.stereotype.Service;
 /**
  * 职责:登录日志服务面——分页筛选(用户名/IP/结果/时间范围)、xlsx 导出与历史清除;日志行由 auth 登录链写入,查询侧只读。
  * 租户钉死口径与 OperLogService 完全一致(ignore 表,边界只能由 Service 显式给):持有 platform:loginlog:all
- * 者可跨租户筛,其余锁本租户;tenant_id=0 的"归属不明失败"行只有平台侧看得见——它本就不属于任何租户。
+ * 者可跨租户筛,其余锁本租户;tenant_id=0(登录链还没定位到用户就失败)的行只有平台侧看得见——它本就不属于任何租户。
  * 上游:LoginLogController;下游:SysLoginLogMapper、ExcelExporter。
  */
 @Service
@@ -88,7 +88,7 @@ public class LoginLogService {
 
     /**
      * 清除保留期之外的历史日志:时间列是 login_time,锚点恒为服务端时钟,三档保留期由白名单正则锁死;
-     * 租户边界与分页同口径——平台侧不传 tenantId 即跨租户全量(含 tenant_id=0 的归属不明行),
+     * 租户边界与分页同口径——平台侧不传 tenantId 即跨租户全量(含 tenant_id=0 的未定位行),
      * 其余租户只清得到本租户。分批独立提交、不挂长事务,返回实际删除行数。
      */
     public long clean(LogCleanRequest request) {
