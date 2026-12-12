@@ -10,7 +10,7 @@ import org.springframework.stereotype.Component;
  * 职责:短信出站通道——模板制降级(方案 D8):端口契约是"签名+报备模板+参数",自由文案不进契约;
  * 待办模板编码走配置,未配置即通道不可用,投递器跳过(通道挂了不堵审批,站内信不受影响)。
  * 逐号发送是 SmsPort 契约(单发一号一次);手机号为空的收件人静默缺席——地址缺失不算失败(方案 §6.2)。
- * 上游:OutboundChannel SPI;下游:external.api 的 SmsPort(跨模块只准经 api 包,ArchUnit 执法)。
+ * 上游:OutboundChannel SPI;下游:external.api 的 SmsPort(跨模块只准经 api 包)。
  */
 @Component
 public class SmsOutboundChannel implements OutboundChannel {

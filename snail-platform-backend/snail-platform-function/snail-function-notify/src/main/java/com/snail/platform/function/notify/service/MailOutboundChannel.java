@@ -7,7 +7,7 @@ import org.springframework.stereotype.Component;
 /**
  * 职责:邮件出站通道——出站投递语义(可用性/消息组装)住这里,SMTP 协议细节全部下沉到
  * snail-function-external 的 SmtpMailClient,本类只做 OutboundChannel 到 MailPort 的转调。
- * 上游:OutboundChannel SPI;下游:external.api 的 MailPort(跨模块只准经 api 包,ArchUnit 执法)。
+ * 上游:OutboundChannel SPI;下游:external.api 的 MailPort(跨模块只准经 api 包)。
  */
 @Component
 public class MailOutboundChannel implements OutboundChannel {

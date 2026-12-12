@@ -5,7 +5,8 @@ import java.util.Map;
 import java.util.Set;
 
 /**
- * 职责:业务模块发通知的唯一入口——住 notify 的 api 包,跨模块只准 import 本包(ArchUnit 机械执法)。
+ * 职责:业务模块发通知的唯一入口——住 notify 的 api 包,跨模块只准 import 本包
+ * (约束执法的 ArchUnit 测试规划中,当前为评审纪律)。
  * 发送即落库:消息主体 + 收件行(分批批量),出站通道(邮件等)经投递器在事务提交后异步跟进。
  * 上游:各业务模块与 NotifyPlatformController;下游:NotifyService。
  * 口径:command.tenantId 是收件人归属租户,发送方上下文不一致时实现侧自行切换;部分收件人已失效则静默缺席。

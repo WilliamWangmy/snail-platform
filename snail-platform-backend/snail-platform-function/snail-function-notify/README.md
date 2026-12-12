@@ -1,6 +1,7 @@
 # snail-function-notify
 
-站内通知业务模块：消息主体 + 收件行落库、收件箱读写与已读维护、平台公告跨租户扇出、站外通道（邮件）异步投递，
+站内通知业务模块：消息主体 + 收件行落库、收件箱读写与已读维护、平台公告跨租户扇出、
+站外通道（邮件/短信）异步投递、站内消息 SSE 实时推送，
 以及对其他业务模块暴露的唯一发送入口 `NotifyApi`。
 
 它只负责“把一条消息送到该收的人面前并记下投递痕迹”；收件人是谁、还启用不启用，归 system 模块；
@@ -40,7 +41,8 @@
 - 平台公告：向指定租户的全部启用用户扇出，并提供跨租户的公告检索与扇出人数统计；
 - 收件人显示名、发送人署名在发送时刻快照落库，此后改名与停用都不回溯；
 - 出站投递：事务提交后把消息交给投递线程，逐通道投递、失败重试一次，终态写 `sys_notify_outbound`；
-- 邮件出站通道（薄壳转调 external 网关的 `MailPort`，SMTP 细节在 `snail-function-external`）与通道 SPI 的接入约定。
+- 三个出站通道：邮件（薄壳转调 external 网关的 `MailPort`）、短信（转调 `SmsPort`，模板制，
+  模板编码缺省即通道不可用）、SSE（站内消息落库即广播实时推送，跨实例经 Redis 频道扇出）。
 
 **不负责**：
 
@@ -51,7 +53,7 @@
 | 什么业务事件该发通知、发给哪些角色 | 调用方业务模块（如 workflow 的 `WorkflowNotifyService`） |
 | JWT 校验、`@PreAuthorize` 判定、401/403 输出 | `snail-framework-security` |
 | 租户行级过滤 SQL、审计列填充、分页装配 | `snail-framework-db` |
-| 站内消息的实时推送（WebSocket/SSE） | 本期不提供，前端 30 秒轮询未读数 |
+| SMTP 协议细节、短信厂商适配、地址过滤与脱敏 | `snail-function-external` 的网关与 `SmtpMailClient`/`AliyunSmsClient` |
 | 投递失败的重试队列、死信、补偿 | 本期不提供，见[已知边界](#已知边界与注意事项) |
 
 本模块不提供 `@Configuration` 与启动类：`OutboundDispatcher`、`MailOutboundChannel`、`NotifyService` 都是
@@ -60,7 +62,7 @@
 ## 在平台中的位置
 
 ```
-业务模块（workflow / 将来的 billing…）
+业务模块（workflow 等）
    │  NotifyApi.send(NotifySendCommand)        ← 跨模块只准 import notify.api 包
    ▼
 NotifyService ────────────────────────────────┐
@@ -68,37 +70,47 @@ NotifyService ──────────────────────
    ├─▶ SysNotifyMessageMapper ─────▶ sys_notify_message   （消息主体）
    ├─▶ SysNotifyRecipientMapper ───▶ sys_notify_recipient （一人一行）
    └─▶ OutboundDispatcher ──afterCommit──▶ 队列 ─▶ 投递线程
-                                                  ├─▶ MailOutboundChannel ─▶ external.api 的 MailPort（SMTP 细节在 snail-function-external）
+                                                  ├─▶ MailOutboundChannel ─▶ external.api 的 MailPort
+                                                  ├─▶ SmsOutboundChannel ──▶ external.api 的 SmsPort
+                                                  ├─▶ SseOutboundChannel ──▶ Redis 频道 snail:notify:push
                                                   └─▶ SysNotifyOutboundMapper ─▶ sys_notify_outbound
 
+SSE 推送链：SseOutboundChannel.publish ─▶ 各实例 NotifyPushListener ─▶ NotifyPushService.pushLocal
+            （推给本机持有的 SSE 连接;前端 fetch 流式读取,断线降级 30s 轮询未读数）
+
 平台管理员 ──POST /platform/notify/announcement──▶ NotifyPlatformController ─▶ NotifyService.announce
-普通用户   ──/system/notify/**─────────────────▶ NotifyController ─────────▶ NotifyService（收件箱侧）
+普通用户   ──/system/notify/**（含 GET /subscribe SSE 建连）──▶ NotifyController / NotifyPushController
 ```
 
-跨模块依赖有两条，且都被 ArchUnit 钉在 `api` 包上：
+跨模块依赖有两条，都以 `api` 包为边界（约束执法的 ArchUnit 测试规划中、尚未入仓，当前为评审纪律）：
 
 - 出边 `notify → system`：只准 import `com.snail.platform.function.system.api`（取 `UserBriefPort`），
   不许触达 `user`/`role`/`tenant` 子域内部；
 - 入边 `业务模块 → notify`：只准 import `com.snail.platform.function.notify.api`（取 `NotifyApi`），
   不许直接 new 消息实体或调 `NotifyService`。
 
-这两条由 `ArchitectureRulesTest` 的 `API_PACKAGE_ENFORCED`（值为 `NOTIFY`、`WORKFLOW`）机械执法：notify 是
-按“目标态”写的模块，`pom.xml` 的注释也写明了这条约束，新增依赖时不要绕过它。
+notify 是按“目标态”写的模块，`pom.xml` 的注释也写明了这条约束，新增依赖时不要绕过它。
 
 ## 包结构
 
 ```
 com.snail.platform.function.notify
+├── SnailNotifyProperties.java      snail.notify.* 配置单点（SSE 开关与短信模板编码）
 ├── api/
 │   └── NotifyApi.java              跨模块发送契约 + NotifySendCommand（唯一对外入口）
 ├── controller/
 │   ├── NotifyController.java       /system/notify 收件箱六端点
-│   └── NotifyPlatformController.java  /platform/notify 公告两端点
+│   ├── NotifyPlatformController.java  /platform/notify 公告两端点
+│   └── NotifyPushController.java   GET /system/notify/subscribe SSE 建连
 ├── service/
 │   ├── NotifyService.java          发送 / 公告 / 收件箱全部业务分支，实现 NotifyApi
 │   ├── OutboundDispatcher.java     有界队列 + 投递线程 + 终态落库 + 停机排空
 │   ├── OutboundChannel.java        出站通道 SPI（channel/available/send + 两个 record）
-│   └── MailOutboundChannel.java    邮件通道实现
+│   ├── MailOutboundChannel.java    邮件通道（转调 external 的 MailPort）
+│   ├── SmsOutboundChannel.java     短信通道（模板制,转调 external 的 SmsPort）
+│   ├── SseOutboundChannel.java     SSE 通道（publish 到 Redis 频道）
+│   ├── NotifyPushService.java      SSE 会话单点：注册表/建连/本机推送/心跳保活
+│   └── NotifyPushListener.java     订阅 Redis 频道的跨实例广播,推本机连接
 ├── entity/
 │   ├── SysNotifyMessage.java       消息主体 PO
 │   ├── SysNotifyRecipient.java     收件行 PO
@@ -129,6 +141,7 @@ com.snail.platform.function.notify
 | `DELETE /system/notify/{recipientId}` | 已登录 | 移出收件箱（逻辑删本人收件行） |
 | `GET /platform/notify/page` | `platform:notify:list` | 公告分页，跨租户检索 |
 | `POST /platform/notify/announcement` | `platform:notify:send` | 向指定租户全员发公告，带 `@OperLog` |
+| `GET /system/notify/subscribe` | 已登录 | SSE 实时推送建连（`text/event-stream`）；总开关关闭时拒绝，前端降级 30s 轮询 |
 
 口径有两点是刻意的：
 
@@ -157,6 +170,8 @@ com.snail.platform.function.notify
    它复用当前事务的 `SqlSession`，所以租户注入与审计填充同样生效。
 7. **登记提交后投递**：`dispatcher.dispatchAfterCommit(job)`。出站是尽力而为，绝不能让 SMTP 卡住业务事务，
    所以只在 `afterCommit` 回调里入队；此时不在事务中（如测试直调）才立即入队。
+   job 携带通道集快照与模板参数：`channels` 为 null 保持现行全通道广播（含站内自动附加 sse）；
+   显式声明时 `inner` 是"是否落收件行"的开关而非出站通道，落收件行自动附加 sse 保铃铛在线推。
 
 事务边界即第 3~6 步：站内消息与收件行要么一起成立，要么都不存在。第 7 步在提交之后，失败不回滚审批或公告。
 
@@ -232,14 +247,36 @@ afterCommit ─▶ queue.offer(job)         容量 2000；满 → 丢弃 + warn�
 ### 通道 SPI 与可用性自查
 
 `OutboundChannel` 是站内之外的扩展点，三个方法：`channel()`（落 `channel` 列的标识）、
-`available()`（默认真，实现自己判配置）、`send()`（失败抛异常）。
+`available()`（默认真，实现自己判配置）、`send()`（失败抛异常）。当前三个实现：
+
+| 通道 | 实现 | available() 口径 | send 要点 |
+| --- | --- | --- | --- |
+| `mail` | `MailOutboundChannel` | 转调 `MailPort.available()`（`spring.mail` 未配置即 false） | 收件目标展开成邮箱列表整体转调；地址过滤与 BCC 细节在 external 的 `SmtpMailClient` |
+| `sms` | `SmsOutboundChannel` | `SmsPort` 在位且可用 **且模板编码已配置**（缺省空 = 通道不可用） | 逐号发送（`SmsPort` 契约单发一号）；手机号为空的收件人静默缺席——地址缺失不算失败 |
+| `sse` | `SseOutboundChannel` | `snail.notify.push.enabled` 总开关 | 只做一次 Redis `convertAndSend`，跨实例扇出交给各实例的 `NotifyPushListener` 推本机连接 |
+
+`OutboundMessage` 携带 `messageId/title/content/bizType/targets/params`（params 为模板变量键值，
+短信通道消费，null 归一空集）；`OutboundTarget` 是 `userId + email + phone`，各通道按语义取自己的
+寻址地址，可空由实现侧过滤。
 
 **可用性为什么是运行期自查而不是 `@ConditionalOnBean`**：`JavaMailSender` 由 Spring Boot 自动配置提供，
-业务组件的装配期判不到它——条件装配的求值顺序不可靠。所以 `MailOutboundChannel` 总是注册为 Bean，
-用 `ObjectProvider<JavaMailSender>.getIfAvailable() != null` 在每次投递时自报可用与否；
-dispatcher 在 `handle` 里过滤。副作用是通道中途失效（邮件服务宕掉）不会导致消息丢失，只是那一次记为失败。
+业务组件的装配期判不到它——条件装配的求值顺序不可靠。所以通道总是注册为 Bean，
+用 `ObjectProvider` 在每次投递时自报可用与否；dispatcher 在 `handle` 里过滤。
+副作用是通道中途失效（邮件服务宕掉）不会导致消息丢失，只是那一次记为失败。
 
 `available()` 为 false 的通道被跳过，**不写任何记录**：一行“跳过”既不是终态，也没有信息量。
+
+### SSE 实时推送链
+
+落库即在线推：站内消息落收件行后自动附加 `sse` 通道 → `SseOutboundChannel` 把载荷
+（`messageId/title/bizType/收件用户全集`，**不含正文**）publish 到 Redis 频道 `snail:notify:push`
+→ 每个实例的 `NotifyPushListener` 收到后推给本机持有的 SSE 连接。单实例部署走同一条链路，
+不为省一跳 Redis 维护双路径。
+
+- `NotifyPushService`：userId → 在线 emitter 注册表（多端/多标签页各一条），三个回调收敛到同一
+  摘除动作；心跳每 25s 发 SSE 注释帧 `:ping` 防网关空闲断连；建连即回一帧 `connected`；
+- 前端经 fetch 流式读取（`EventSource` 带不了自定义 JWT 头），断线重连自行换新请求；
+- 频道消息不持久化：只影响“亮灯时机”，收件行已落库，轮询兜底数据完整性。
 
 ### 多租户口径
 
@@ -256,9 +293,10 @@ dispatcher 在 `handle` 里过滤。副作用是通道中途失效（邮件服�
 
 ### `NotifyApi` / `NotifyApi.NotifySendCommand`
 
-跨模块契约，住在 `api` 包里。`send` 是唯一方法，`NotifySendCommand` 八字段：
+跨模块契约，住在 `api` 包里。`send` 是唯一方法，`NotifySendCommand` 十字段：
 `tenantId`（收件人归属租户）、`title`、`content`、`bizType`、`bizId`、`senderId`（系统代发为 null）、
-`senderName`（显示名快照）、`recipients`（收件人用户 ID 集）。
+`senderName`（显示名快照）、`recipients`（收件人用户 ID集）、`channels`（通道集，null=现行全通道
+广播 + 站内落库；非空=精确通道，`inner` 是落收件行开关）、`params`（模板变量键值，短信通道消费）。
 
 契约口径写在 javadoc 上，实现不许擅自改语义：部分收件人已失效则**静默缺席**，只有全员无效才拒绝；
 `senderName` 空白时由实现侧写 `系统通知`。命令是不可变 record，收件人展开在调用方完成——
@@ -290,9 +328,9 @@ dispatcher 在 `handle` 里过滤。副作用是通道中途失效（邮件服�
 `@Component` + `DisposableBean`。构造即启动投递线程（daemon，名为 `notify-outbound`），
 空队列时按 500ms 轮询——比再引一个调度器便宜，且停机响应足够快。
 
-`DispatchJob` 是队列元素：`messageId`、`tenantId`（租户快照）、`title`、`content`、`targets`。
-`record` 在入队时就把收件目标算好，投递线程不再回查用户档案——线程里没有登录上下文，
-那时再去取 `UserBriefPort` 会撞上“无租户上下文”。
+`DispatchJob` 是队列元素：`messageId`、`tenantId`（租户快照）、`title`、`content`、`bizType`、
+`targets`、`channels`（通道集快照）、`params`（模板变量）。目标在入队前就算好，投递线程不再回查
+用户档案——线程里没有登录上下文，那时再去取 `UserBriefPort` 会撞上“无租户上下文”。
 
 状态常量只有两个会被写：`STATUS_SUCCESS = 1`、`STATUS_FAILED = 2`；`QUEUE_CAPACITY = 2000`、
 `FALLBACK_CHANNEL = "log"`。落库失败（例如库抖动）只 warn——投递记录已经比消息本身次要，
@@ -304,7 +342,7 @@ SPI 与它的邮件实现。`OutboundMessage` 携带 `messageId/title/content/ta
 `OutboundTarget` 是 `userId + address`，`address` 按通道语义解释（邮件即邮箱，可为空）。
 
 `MailOutboundChannel` 是薄壳：`available()` 直接问 `MailPort.available()`；`send` 把收件目标展开成
-地址列表，组装 `MailPort.MailMessage`（`caller = notify`、`bizType = outbound`、`bizId = 消息 ID`）
+邮箱列表，组装 `MailPort.MailMessage`（`caller = notify`、`bizType = outbound`、`bizId = 消息 ID`）
 转调 external 网关。SMTP 协议细节——地址过滤（空白/非法/去重）、全无效抛错、单封 MimeMessage、
 收件人全部 BCC、纯文本发送——全部住在 `snail-function-external` 的 `SmtpMailClient`，口径与一期一致，
 详见其模块 README。邮件调用的留痕随之下沉：`sys_external_call_log` 记网关侧流水，
@@ -453,8 +491,8 @@ DTO 侧：两个查询 record 实现 `PageQuery`，紧凑构造器把 `pageNum` 
 # 编译（含依赖的 framework 与 system 模块）
 mvn -o -pl snail-platform-function/snail-function-notify -am -DskipTests compile
 
-# 端到端回归（需本机 MySQL + Valkey，见下）
-mvn -o -pl snail-platform-start -am -DSNAIL_DB_USERNAME=root -Dtest=NotifyFlowTest test
+# 全量回归（需本机 MySQL + Valkey）
+mvn -o -pl snail-platform-start -am -DSNAIL_DB_USERNAME=root test
 ```
 
 ### 业务模块接入（Java）
@@ -553,25 +591,28 @@ spring:
       mail.smtp.ssl.enable: true
 ```
 
-`from` 取 `spring.mail.username`（未配置时用默认占位地址 `snail-platform@noreply.local`，
-那意味着没有 `JavaMailSender`，通道根本不会启用）。
+`from` 取 `snail.external.mail.from`，缺省回退 SMTP 账号自身（`spring.mail.username`），
+口径详见 external 模块 README。
 
 ### 新增一条出站通道
 
 1. 实现 `OutboundChannel`：`channel()` 返回落库标识（会进 `sys_notify_outbound.channel`，列宽 20）；
 2. 注册成 Spring Bean——`OutboundDispatcher` 通过 `ObjectProvider<OutboundChannel>` 自动看见它，无需改投递器；
 3. **必须**重写 `available()`，缺配置时返回 false，而不是在 `send()` 里抛异常（否则每次投递都留一行失败）；
-4. 收件地址从 `OutboundTarget.address()` 取，自行过滤空白与格式非法的地址，并在“全部不可用”时抛异常留下因；
+4. 收件地址从 `OutboundTarget` 的对应字段取（`email()`/`phone()`），自行过滤空白与格式非法的地址，
+   逐号发送型通道对无效地址静默缺席、聚合型通道在“全部不可用”时抛异常留下因；
 5. 想清隐私口径：站内收件人列表对通道实现是明文的，不要把地址写进日志或对外响应；
-6. 用 `NotifyFlowTest` 的口径验证：发一条通知 → 断言 `sys_notify_outbound` 出现该通道的新终态行。
+6. 验证：发一条通知 → 断言 `sys_notify_outbound` 出现该通道的新终态行
+   （端到端流程测试尚未入仓，先以手工 SQL 核对）。
 
 ## 验证手段
 
-端到端回归是 [`NotifyFlowTest`](../../snail-platform-start/src/test/java/com/snail/platform/system/NotifyFlowTest.java)
-（`snail-platform-start` 测试目录下）。它需要本机 MySQL 与 Valkey，靠环境变量 `SNAIL_DB_USERNAME` 开关，
-未设置时整个测试类跳过，不会在纯净 CI 上假装通过。
+- 本模块无独立单测；端到端流程测试（公告扇出/已读闭环/出站兜底行等口径，规划覆盖下表所列断言）
+  与架构执法测试（api 包纪律）规划中、尚未入仓（start 无 src/test）；
+- 模块编译：`mvn -o -pl snail-platform-function/snail-function-notify -am -DskipTests compile`；
+- 全量回归：`mvn -o -pl snail-platform-start -am -DSNAIL_DB_USERNAME=root test`（需本机 MySQL + Valkey）。
 
-它覆盖的口径，与本 README 一一对应：
+规划中的流程测试应覆盖的口径（与本 README 一一对应，实现时按此验收）：
 
 | 断言 | 对应的规则 |
 | --- | --- |
@@ -583,8 +624,8 @@ spring:
 | 发消息后 5 秒内出现 `channel = log`、`status = 1` 的投递记录 | 出站兜底与 `afterCommit` 入队 |
 | 目标租户不存在时被拒绝 | `enabledUsersOfTenant` 的租户校验 |
 
-架构约束由 [`ArchitectureRulesTest`](../../snail-platform-start/src/test/java/com/snail/platform/architecture/ArchitectureRulesTest.java)
-执行：`notify` 在 `API_PACKAGE_ENFORCED` 名单里，任何绕过 `api` 包的跨模块引用都会红。
+手工验证（curl）见[使用方式](#手工验证curl)；SSE 链路可开 `snail.notify.push.enabled`
+后用浏览器直连 `GET /system/notify/subscribe` 观察 `connected` 首帧与 `:ping` 心跳。
 
 ## 已知边界与注意事项
 
@@ -614,8 +655,11 @@ spring:
     看到 0 说明这行不是当前投递器写的。
 11. **`NotifyApi.send` 不经 bean validation**：契约只校验“非空”和收件人规模，标题超过列宽 100 会由数据库拒绝，
     表现为系统级错误而不是友好文案。业务侧长标题请自行截断，或走公告 DTO 的校验路径。
-12. **本模块只有端到端测试，没有单元测试**：`OutboundDispatcher`（队满丢弃、重试、停机排空）与
-    `MailOutboundChannel`（地址过滤与全无效抛错）都依赖真实数据库与真实上下文，边界行为暂无独立用例覆盖。
+12. **本模块当前没有任何测试**：`OutboundDispatcher`（队满丢弃、重试、停机排空）、三个通道
+    （地址过滤、模板缺席、SSE 开关）与推送注册表都依赖真实中间件与上下文，端到端流程测试
+    规划中尚未入仓；上述"规划中的流程测试"口径表就是入仓时的验收清单。
+13. **SSE 频道消息不持久化**。Redis 广播只影响"亮灯时机"；实例宕机期间的在线推送丢失，
+    收件行仍在，前端轮询兜底数据完整性。
 
 ## License
 

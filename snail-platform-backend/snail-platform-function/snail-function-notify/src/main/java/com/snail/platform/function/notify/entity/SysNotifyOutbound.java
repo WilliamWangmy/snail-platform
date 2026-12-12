@@ -24,7 +24,7 @@ public class SysNotifyOutbound extends AuditedEntity {
     /** 消息 ID */
     private Long messageId;
 
-    /** 通道:mail | log */
+    /** 通道:mail/sms/sse(log 为无可用通道兜底,sse 为站内实时推送) */
     private String channel;
 
     /** 寻址摘要:每通道都记 batch×目标数,无可用通道时记原因占位 */
