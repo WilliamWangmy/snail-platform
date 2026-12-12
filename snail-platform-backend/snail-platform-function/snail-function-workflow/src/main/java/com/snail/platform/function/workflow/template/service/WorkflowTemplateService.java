@@ -25,7 +25,7 @@ import org.springframework.transaction.annotation.Transactional;
  * 守护口径:模板是全局一份的目录表(在租户 ignore 清单内,与 sys_menu 同款),所以本服务不切租户、不开 bypass;
  * template_key 建后不可改且全局唯一含已删记录;入库前先过 BPMN 白名单校验——
  * 存一份发不出去的模板等于把校验成本推给每个租户,而模板的价值正是"拿来就能用"。
- * 上游:WorkflowTemplateController(平台面)与 model 子域的"从模板建模型";
+ * 上游:WorkflowTemplatePlatformController(平台面)、WorkflowTemplateController(租户只读)与 model 子域的"从模板建模型";
  * 下游:sys_workflow_template 读写、BpmnSecurityValidator。
  */
 @Service
@@ -49,6 +49,7 @@ public class WorkflowTemplateService {
         this.bpmnSecurityValidator = bpmnSecurityValidator;
     }
 
+    /** 平台面分页:名称/标识模糊,分类/状态精确,按模板 ID 倒序 */
     public PageResult<WorkflowTemplateVO> page(WorkflowTemplateQuery query) {
         Page<SysWorkflowTemplate> page = PageAssembler.from(query);
         String name = trimToNull(query.name());
@@ -76,16 +77,19 @@ public class WorkflowTemplateService {
                 .stream().map(WorkflowTemplateOptionVO::from).toList();
     }
 
+    /** 模板原文:平台编辑与租户预览共用同一份,不做二次加工 */
     public WorkflowTemplateXmlVO xml(Long templateId) {
         SysWorkflowTemplate template = requireTemplate(templateId);
         return new WorkflowTemplateXmlVO(template.getTemplateId(), template.getTemplateKey(),
                 template.getName(), template.getBpmnXml());
     }
 
+    /** 模板详情:不含 XML 原文,原文走 xml 端点 */
     public WorkflowTemplateVO detail(Long templateId) {
         return WorkflowTemplateVO.from(requireTemplate(templateId));
     }
 
+    /** 新增模板:先过 BPMN 白名单再入库,新模板一律置为上架 */
     @Transactional
     public Long create(WorkflowTemplateCreateRequest request) {
         bpmnSecurityValidator.validate(request.bpmnXml());
@@ -105,6 +109,7 @@ public class WorkflowTemplateService {
         return template.getTemplateId();
     }
 
+    /** 修改模板:标识不可改;XML 不传即保留原文,传了则先过 BPMN 白名单 */
     @Transactional
     public void update(Long templateId, WorkflowTemplateUpdateRequest request) {
         SysWorkflowTemplate template = requireTemplate(templateId);

@@ -1,10 +1,10 @@
 package com.snail.platform.function.workflow.api;
 
 /**
- * 职责:业务模块接入流程的唯一入口,住 workflow 的 api 包——跨模块只准 import 本包(ArchUnit 机械执法)。
+ * 职责:业务模块接入流程的唯一入口,驻 workflow 的 api 包——跨模块只准 import 本包(评审纪律)。
  * 上游:各业务 service(它们不依赖 framework-workflow,更不碰 Flowable);
  * 下游:WorkflowInstanceService,再往下才是引擎网关。
- * 口径:三个方法都在调用方事务里执行,与业务写入原子提交(方案 §3.3);
+ * 口径:start/withdraw 在调用方事务里执行,与业务写入原子提交(方案 §3.3);status 只读,不强制事务;
  * 状态查询按业务单号的最新一条实例判定,已结束实例的结果从审批台账反推,不读引擎变量明细。
  */
 public interface WorkflowApi {

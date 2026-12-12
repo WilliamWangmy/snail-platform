@@ -22,7 +22,7 @@ import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RestController;
 
 /**
- * 职责:任务中心入口——我的待办/已办列表、签收、通过、驳回、转办五个动作,外加提交前的下一节点预测。
+ * 职责:任务中心入口——我的待办/已办列表、签收、通过、驳回、转办四个办理动作,外加提交前的下一节点预测。
  * 上游:admin 的待办页与已办页;下游:WorkflowTaskService。
  * 口径:办理动作不标 @OperLog。每次办理已经落一条审批台账(带操作人五列快照与意见),
  * 再往操作日志里写一遍就是同一事实两处记,还会把审计表刷成业务流水;

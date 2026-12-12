@@ -28,7 +28,7 @@ import org.springframework.web.bind.annotation.RestController;
 
 /**
  * 职责:流程模型入口(租户面)——模型 CRUD、设计器草稿读写、发布与停用/激活、版本列表。
- * 权限口径:list 只圈可见面,增删改各一码,发布与停用共用 system:workflow-model:publish——
+ * 权限口径:list 只圈可见面,增删改各一码,发布/停用/激活共用 system:workflow-model:publish——
  * 发布等同部署代码,停用等同让流程发不起来,两者危险等级一致,与"改个名字"必须分档(方案 §5)。
  * 草稿保存不标 @OperLog:设计器自动保存是高频动作,进审计表只会把操作日志刷成噪音。
  * 上游:模型管理页与设计器;下游:WorkflowModelService。
