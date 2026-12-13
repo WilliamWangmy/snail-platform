@@ -34,6 +34,11 @@
             <groupId>com.snail.platform</groupId>
             <artifactId>snail-framework-redis</artifactId>
         </dependency>
+        <!-- @Scheduled 调度装配与 @JobLock 防重复:全平台定时任务公共基建 -->
+        <dependency>
+            <groupId>com.snail.platform</groupId>
+            <artifactId>snail-framework-job</artifactId>
+        </dependency>
         <!-- 登录人快照/权限码 -->
         <dependency>
             <groupId>com.snail.platform</groupId>

@@ -1,0 +1,23 @@
+# 定时任务(snail-framework-job):xxl-job 分布式调度 + Spring @Scheduled 轻量本地任务的双引擎开关与参数。
+# 调度池只有本文件一个口径(snail.job.scheduling),原 spring.task.scheduling 已并入,勿在别处重复声明。
+# xxl-job 凭据一律环境变量注入;admin 侧版本必须与 xxl-job-core 配套(3.4.x),错版本协议不保证兼容。
+# 多实例防重复分层:xxl 任务靠调度中心路由策略(第一个/轮询/分片),Spring 任务靠 @JobLock(Redis 锁)。
+snail:
+  job:
+    enabled: true
+    scheduling:
+      # 关掉即不开 @EnableScheduling,monitor 的采样/清理等 @Scheduled 全部静默
+      enabled: true
+      # 池太小会排队互吞:监控采样 tick、告警评估、清理任务至少给 4(B8-01)
+      pool-size: 4
+      thread-name-prefix: snail-job-
+      # 停机时等在跑的任务收尾,0 = 不等待直接强杀
+      await-termination-seconds: 30
+    xxl:
+      # admin 未部署前保持 false,只跑 Spring 任务
+      enabled: ${SNAIL_XXL_ENABLED:false}
+      admin-addresses: ${SNAIL_XXL_ADMIN_ADDRESSES:}
+      app-name: snail-platform
+      access-token: ${SNAIL_XXL_ACCESS_TOKEN:}
+      port: 9999
+      log-retention-days: 30

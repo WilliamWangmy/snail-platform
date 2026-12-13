@@ -1,0 +1,56 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+  snail-framework-job：定时任务公共基建，双引擎收敛于此。
+  xxl-job（分布式调度：cron/路由/重试/分片走调度中心）+ Spring @Scheduled（轻量本地任务），
+  公共配置与公共代码单点，业务模块引本模块即用，不重复建设。
+  xxl-job-core 只准住本模块；多实例下 Spring 任务的防重复执行由 Redis 锁承担（依赖可选）。
+-->
+<project xmlns="http://maven.apache.org/POM/4.0.0"
+         xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+         xsi:schemaLocation="http://maven.apache.org/POM/4.0.0 https://maven.apache.org/xsd/maven-4.0.0.xsd">
+    <modelVersion>4.0.0</modelVersion>
+
+    <parent>
+        <groupId>com.snail.platform</groupId>
+        <artifactId>snail-platform-framework</artifactId>
+        <version>0.0.1</version>
+    </parent>
+
+    <artifactId>snail-framework-job</artifactId>
+    <name>snail-framework-job</name>
+
+    <dependencies>
+        <dependency>
+            <groupId>com.snail.platform</groupId>
+            <artifactId>snail-framework-core</artifactId>
+        </dependency>
+        <!-- Spring 引擎:@Scheduled 与 TaskScheduler,Boot 4 调度 API 全在 spring-context -->
+        <dependency>
+            <groupId>org.springframework.boot</groupId>
+            <artifactId>spring-boot-starter</artifactId>
+        </dependency>
+        <!-- AOP:@JobLock 切面的织入底座,Boot 4 已拆掉 starter-aop,直接用 BOM 托管的 aspectjweaver -->
+        <dependency>
+            <groupId>org.aspectj</groupId>
+            <artifactId>aspectjweaver</artifactId>
+        </dependency>
+        <!-- xxl-job 执行器客户端:版本由父 POM 单点;只准本模块感知其 API,业务侧经 JobShardSupport 间接使用 -->
+        <dependency>
+            <groupId>com.xuxueli</groupId>
+            <artifactId>xxl-job-core</artifactId>
+        </dependency>
+        <!-- Redis 锁的可选底座:业务不用 Redis 也能跑 Spring 任务,缺席时锁面不装配 -->
+        <dependency>
+            <groupId>com.snail.platform</groupId>
+            <artifactId>snail-framework-redis</artifactId>
+            <optional>true</optional>
+        </dependency>
+
+        <!-- 单测:配置校验、锁切面、分片工具,全不依赖外部中间件 -->
+        <dependency>
+            <groupId>org.springframework.boot</groupId>
+            <artifactId>spring-boot-starter-test</artifactId>
+            <scope>test</scope>
+        </dependency>
+    </dependencies>
+</project>

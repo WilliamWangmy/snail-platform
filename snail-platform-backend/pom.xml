@@ -60,6 +60,18 @@
         <aliyun-dypnsapi.version>2.0.0</aliyun-dypnsapi.version>
         <!-- 内嵌 SFTP 服务器:仅流程测试用,验证 storage 流程不再依赖外部 SFTP -->
         <sshd.version>2.12.1</sshd.version>
+        <!-- 定时任务:xxl API 只准住 snail-framework-job,业务模块经传递依赖使用、不直接声明;
+             3.5.0 未发布中央仓库,来源 D:\workplace\xxl-job 本地 install(xxl-job-core 需 -Dgpg.skip=true),
+             本地 admin(D:\workplace\xxl-job\xxl-job-admin,3.x/XXL-BOOT 体系)注册协议要求
+             XXL-JOB-ACCESS-TOKEN + XXL-JOB-APPNAME 双请求头,中央仓库 3.4.2 只发 token 头,协议不配套;
+             3.1.x/3.2.x 有 9.8 分漏洞记录,不选 -->
+        <xxl-job.version>3.5.0</xxl-job.version>
+        <!-- xxl-job-core 3.5.0 依赖 gson 2.14.0 / slf4j-api 2.0.20 / groovy 6.0.0 / netty 4.2.19,
+             Boot BOM 托管值更低触发 enforcer 上界规则,gson/slf4j 显式抬,groovy/netty 走 Boot BOM 属性覆盖 -->
+        <gson.version>2.14.0</gson.version>
+        <slf4j.version>2.0.20</slf4j.version>
+        <groovy.version>6.0.0</groovy.version>
+        <netty.version>4.2.19.Final</netty.version>
 
         <maven-enforcer-plugin.version>3.6.3</maven-enforcer-plugin.version>
         <maven-compiler-plugin.version>3.16.0</maven-compiler-plugin.version>
@@ -127,6 +139,11 @@
             <dependency>
                 <groupId>com.snail.platform</groupId>
                 <artifactId>snail-framework-workflow</artifactId>
+                <version>${project.version}</version>
+            </dependency>
+            <dependency>
+                <groupId>com.snail.platform</groupId>
+                <artifactId>snail-framework-job</artifactId>
                 <version>${project.version}</version>
             </dependency>
             <!-- 端口层测试夹具随 test-jar 发布,start 的流程测试复用,避免夹具源码跨模块复制 -->
@@ -250,6 +267,24 @@
                 <groupId>commons-io</groupId>
                 <artifactId>commons-io</artifactId>
                 <version>${commons-io.version}</version>
+            </dependency>
+
+            <!-- 定时任务执行器客户端:与 snail-framework-redis 的 jsch 收敛同理,只准住 framework-job -->
+            <dependency>
+                <groupId>com.xuxueli</groupId>
+                <artifactId>xxl-job-core</artifactId>
+                <version>${xxl-job.version}</version>
+            </dependency>
+            <!-- gson/slf4j 版本单点:随 xxl-job-core 的上界要求抬版本,Boot BOM 的托管值由本条覆盖 -->
+            <dependency>
+                <groupId>com.google.code.gson</groupId>
+                <artifactId>gson</artifactId>
+                <version>${gson.version}</version>
+            </dependency>
+            <dependency>
+                <groupId>org.slf4j</groupId>
+                <artifactId>slf4j-api</artifactId>
+                <version>${slf4j.version}</version>
             </dependency>
 
             <!-- 边界护栏 -->

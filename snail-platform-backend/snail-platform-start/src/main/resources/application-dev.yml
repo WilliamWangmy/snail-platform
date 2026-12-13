@@ -59,11 +59,20 @@ snail:
       bucket: ${SNAIL_S3_BUCKET:snail-platform}
       access-key: ${SNAIL_S3_AK:admin}
       secret-key: ${SNAIL_S3_SK:Admin@12345}
+  job:
+    xxl:
+      # 本机 xxl-job-admin 的开发默认连接(3.x 控制台,根路径部署,默认凭据 admin/123456);
+      # 分组 accessToken 与 admin 侧一致(default_token);生产 profile 保持空默认并由环境变量注入
+      enabled: ${SNAIL_XXL_ENABLED:true}
+      admin-addresses: ${SNAIL_XXL_ADMIN_ADDRESSES:http://localhost:9800}
+      access-token: ${SNAIL_XXL_ACCESS_TOKEN:default_token}
   db:
     tenant:
       # 多租户总开关,默认 false(单租户形态);true 按租户过滤,过滤恒为租户上下文,租户管理接口与菜单开放。启动级配置,切换需重启
       enabled: ${SNAIL_TENANT_ENABLED:false}
-      # 租户过滤豁免清单：平台级表、纯关系表、只增日志表；口径详见 docs/system-business-design.md
+      # 隔离模式:field 全员字段隔离(默认,与历史部署一致);database 全员独立库;mixed 按 sys_tenant.isolation_mode 逐租户生效
+      mode: ${SNAIL_TENANT_ISOLATION_MODE:field}
+      # 租户过滤豁免清单：平台级表、纯关系表、只增日志表；口径详见 docs/system-business-design.md(只影响 tenant_id 注入,不影响路由)
       ignore-tables:
         - sys_tenant
         - sys_user_role

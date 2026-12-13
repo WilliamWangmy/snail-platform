@@ -20,6 +20,7 @@ import jakarta.servlet.http.HttpServletResponse;
 import java.io.IOException;
 import java.time.LocalDateTime;
 import java.util.List;
+import java.util.function.Supplier;
 import org.springframework.stereotype.Service;
 
 /**
@@ -94,12 +95,28 @@ public class LoginLogService {
     public long clean(LogCleanRequest request) {
         LocalDateTime cutoff = cutoffOf(request.before());
         Long pinned = isPlatform() ? request.tenantId() : TenantContextHolder.get();
+        return deleteLoop(() -> Wrappers.<SysLoginLog>lambdaQuery()
+                .eq(pinned != null, SysLoginLog::getTenantId, pinned)
+                .lt(SysLoginLog::getLoginTime, cutoff));
+    }
+
+    /**
+     * 定时清理入口(LoginLogCleanupJob 调用):不依赖登录上下文,恒为跨租户全量删除
+     * 保留期之前的日志(含 tenant_id=0 的未定位行)。本表在租户拦截器豁免清单与全局表清单,
+     * 无租户谓词注入、永远住主库,平台级 job 在调度线程里跑不需要租户上下文。
+     * 保留期复用同一份三档白名单口径,调度参数乱传一律拒绝——清除不可逆,面越窄越不容易误伤。
+     */
+    public long cleanBefore(String before) {
+        LocalDateTime cutoff = cutoffOf(before);
+        return deleteLoop(() -> Wrappers.<SysLoginLog>lambdaQuery()
+                .lt(SysLoginLog::getLoginTime, cutoff));
+    }
+
+    /** 分批独立提交的删除循环:单批 CLEAN_BATCH 行,批间自动提交摊薄大表删除压力,返回实际删除行数 */
+    private long deleteLoop(Supplier<LambdaQueryWrapper<SysLoginLog>> predicate) {
         long total = 0L;
         while (true) {
-            int deleted = loginLogMapper.delete(Wrappers.<SysLoginLog>lambdaQuery()
-                    .eq(pinned != null, SysLoginLog::getTenantId, pinned)
-                    .lt(SysLoginLog::getLoginTime, cutoff)
-                    .last("LIMIT " + CLEAN_BATCH));
+            int deleted = loginLogMapper.delete(predicate.get().last("LIMIT " + CLEAN_BATCH));
             total += deleted;
             if (deleted < CLEAN_BATCH) {
                 return total;
@@ -107,10 +124,10 @@ public class LoginLogService {
         }
     }
 
-    /** 保留期 → 截止时间:1m 一个月 / 6m 半年 / 1y 一年;与 OperLogService 同一份三档口径 */
+    /** 保留期 → 截止时间:1m 一个月 / 6m 半年 / 1y 一年;null/空串与其余非法值同口径拒绝,与 OperLogService 同一份三档口径 */
     private LocalDateTime cutoffOf(String before) {
         LocalDateTime now = LocalDateTime.now();
-        return switch (before) {
+        return switch (before == null ? "" : before) {
             case "1m" -> now.minusMonths(1);
             case "6m" -> now.minusMonths(6);
             case "1y" -> now.minusYears(1);

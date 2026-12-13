@@ -6,13 +6,14 @@ import org.springframework.boot.context.properties.EnableConfigurationProperties
 import org.springframework.boot.web.servlet.FilterRegistrationBean;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
-import org.springframework.scheduling.annotation.EnableScheduling;
 import tools.jackson.databind.ObjectMapper;
 
 /**
- * 职责:monitor 模块装配单点——启用 snail.monitor 配置绑定、开启 @Scheduled 调度、
+ * 职责:monitor 模块装配单点——启用 snail.monitor 配置绑定、
  * 把总闸 Filter 以 order 0 注册到 /monitor/*。不对 monitor 包做条件扫描:关闸是
  * "Filter + 调度首行布尔短路"两道闸,Bean 图恒定,测试与装配不随配置变化(DD-01)。
+ * @Scheduled 的调度开关已收敛到 snail-framework-job(snail.job.scheduling),本模块不再自带
+ * @EnableScheduling——装配点不重复开闸,避免两处配置来源。
  * 上游:config/monitor.yml;下游:MonitorGateFilter(/monitor/** 入口)、
  * MetricSampler/AlertEvaluator/MonitorCleanupJob 的调度运行(启用状态各自短路)。
  * 口径:filter order 0 排在 Spring Security(-100)之后、DispatcherServlet 之前——
@@ -20,7 +21,6 @@ import tools.jackson.databind.ObjectMapper;
  */
 @Configuration(proxyBeanMethods = false)
 @EnableConfigurationProperties(MonitorProperties.class)
-@EnableScheduling
 public class MonitorAutoConfiguration {
 
     /**

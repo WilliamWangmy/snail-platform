@@ -46,5 +46,16 @@
             <groupId>com.snail.platform</groupId>
             <artifactId>snail-framework-storage</artifactId>
         </dependency>
+        <!-- 定时任务:@XxlJob handler 与 @JobLock 公共基建,xxl-job-core 经它传递引入(不直引) -->
+        <dependency>
+            <groupId>com.snail.platform</groupId>
+            <artifactId>snail-framework-job</artifactId>
+        </dependency>
+        <!-- 单测:JUnit5 + Mockito + AssertJ(照 monitor 模块) -->
+        <dependency>
+            <groupId>org.springframework.boot</groupId>
+            <artifactId>spring-boot-starter-test</artifactId>
+            <scope>test</scope>
+        </dependency>
     </dependencies>
 </project>
