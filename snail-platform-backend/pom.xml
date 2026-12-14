@@ -12,7 +12,7 @@
     <parent>
         <groupId>org.springframework.boot</groupId>
         <artifactId>spring-boot-starter-parent</artifactId>
-        <version>4.1.1</version>
+        <version>4.1.3</version>
         <relativePath/>
     </parent>
 
@@ -31,12 +31,12 @@
     </modules>
 
     <properties>
-        <!-- 编译 17 语言级别、构建运行 JDK 21；产物 class major version = 61 -->
-        <java.version>17</java.version>
+        <!-- 编译 21 语言级别、构建运行 JDK 21；产物 class major version = 65 -->
+        <java.version>21</java.version>
 
         <!-- BOM 未托管的构件版本单点 -->
-        <mybatis-plus.version>3.5.17</mybatis-plus.version>
-        <springdoc.version>3.1.1</springdoc.version>
+        <mybatis-plus.version>3.5.19</mybatis-plus.version>
+        <springdoc.version>3.2.0</springdoc.version>
         <swagger-annotations.version>2.2.55</swagger-annotations.version>
         <!-- swagger-core 2.2.55 按 Jackson 2.22.1 构建,Boot BOM 的 2.21.5 触发 enforcer 上界规则;
              Jackson 2 全项目只以传递依赖存在(enforcer 禁直引),抬到 2.22.1 与 swagger 对齐 -->
@@ -45,8 +45,8 @@
         <archunit.version>1.5.1</archunit.version>
         <mapstruct.version>1.6.3</mapstruct.version>
         <lombok-mapstruct-binding.version>0.2.0</lombok-mapstruct-binding.version>
-        <nimbus-jose-jwt.version>10.9.1</nimbus-jose-jwt.version>
-        <hutool.version>5.8.38</hutool.version>
+        <nimbus-jose-jwt.version>10.11.1</nimbus-jose-jwt.version>
+        <hutool.version>5.8.48</hutool.version>
         <!-- 流程引擎：只在 framework-workflow 内使用；8.x 是唯一兼容 Boot 4 的线 -->
         <flowable.version>8.0.0</flowable.version>
         <!-- Flowable 8 依赖 commons-io 2.21.0，fastexcel 的 2.16.1 触发 enforcer 上界规则;
@@ -357,7 +357,7 @@
                             <rules>
                                 <requireJavaVersion>
                                     <version>[21,)</version>
-                                    <message>构建运行 JDK 必须 ≥ 21；语言级别仍由 java.version=17 锁定</message>
+                                    <message>构建运行 JDK 必须 ≥ 21；语言级别与 java.version=21 对齐</message>
                                 </requireJavaVersion>
                                 <requireMavenVersion>
                                     <version>[3.9,)</version>
