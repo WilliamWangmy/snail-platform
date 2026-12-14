@@ -40,4 +40,31 @@ public final class DataScopeContextHolder {
             }
         }
     }
+
+    /**
+     * 捕获当前权限窗口谓词引用,供异步线程在提交点显式携带;窗口外为 null。
+     *
+     * @return 当前窗口的权限谓词
+     */
+    public static DataScopeFilter capture() {
+        return FILTER.get();
+    }
+
+    /**
+     * 在目标线程恢复谓词;恢复方必须负责用后 clear(),避免线程复用串台。
+     *
+     * @param filter {@link #capture()} 产出的谓词,可为 null
+     */
+    public static void restore(DataScopeFilter filter) {
+        if (filter == null) {
+            FILTER.remove();
+        } else {
+            FILTER.set(filter);
+        }
+    }
+
+    /** 清理权限窗口,防止线程复用串台 */
+    public static void clear() {
+        FILTER.remove();
+    }
 }

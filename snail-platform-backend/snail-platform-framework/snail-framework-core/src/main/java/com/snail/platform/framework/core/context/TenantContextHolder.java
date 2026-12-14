@@ -124,4 +124,36 @@ public final class TenantContextHolder {
         TENANT_ID.remove();
         BYPASS.remove();
     }
+
+    /**
+     * 捕获当前线程的租户状态快照,供异步线程/未来的跨服务传播在提交点显式携带。
+     *
+     * @return 不可变快照(租户 ID + 旁路标记)
+     */
+    public static Snapshot capture() {
+        return new Snapshot(TENANT_ID.get(), BYPASS.get());
+    }
+
+    /**
+     * 在目标线程恢复快照;恢复方必须负责用后 clear(),避免线程复用串台。
+     *
+     * @param snapshot {@link #capture()} 产出的快照
+     */
+    public static void restore(Snapshot snapshot) {
+        if (snapshot.tenantId() == null) {
+            TENANT_ID.remove();
+        } else {
+            TENANT_ID.set(snapshot.tenantId());
+        }
+        BYPASS.set(snapshot.bypass());
+    }
+
+    /**
+     * 租户状态不可变快照
+     *
+     * @param tenantId 捕获时的租户 ID,可为 null(未认证线程)
+     * @param bypass   捕获时是否处于旁路窗口
+     */
+    public record Snapshot(Long tenantId, boolean bypass) {
+    }
 }

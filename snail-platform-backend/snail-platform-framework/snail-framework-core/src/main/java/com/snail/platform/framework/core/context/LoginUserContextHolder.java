@@ -39,4 +39,26 @@ public final class LoginUserContextHolder {
     public static void clear() {
         LOGIN_USER.remove();
     }
+
+    /**
+     * 捕获当前登录人快照引用(LoginUser 本身不可变),供异步线程/未来的跨服务传播在提交点显式携带。
+     *
+     * @return 登录人快照,未认证线程为 null
+     */
+    public static LoginUser capture() {
+        return LOGIN_USER.get();
+    }
+
+    /**
+     * 在目标线程恢复快照;恢复方必须负责用后 clear(),避免线程复用串台。
+     *
+     * @param snapshot {@link #capture()} 产出的快照,可为 null
+     */
+    public static void restore(LoginUser snapshot) {
+        if (snapshot == null) {
+            LOGIN_USER.remove();
+        } else {
+            LOGIN_USER.set(snapshot);
+        }
+    }
 }
