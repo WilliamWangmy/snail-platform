@@ -17,6 +17,16 @@ public interface NotifyApi {
     void send(NotifySendCommand command);
 
     /**
+     * 当前租户下是否已存在指定业务标签与业务 ID 的通知(只读,供支付通知补偿防重)。
+     * 口径:按当前租户上下文查询 sys_notify_message 的 biz_type + biz_id;跨租户调用方须先切到目标租户。
+     *
+     * @param bizType 业务域标签,如 payment_success
+     * @param bizId   关联业务 ID,如支付单主键
+     * @return 存在即 true
+     */
+    boolean existsByBiz(String bizType, Long bizId);
+
+    /**
      * 发送命令:recipients 为收件人用户 ID 集;sender 快照由调用方从登录人上下文带入,
      * 系统代发(senderId 为 null)时 senderName 写"系统通知"。
      */

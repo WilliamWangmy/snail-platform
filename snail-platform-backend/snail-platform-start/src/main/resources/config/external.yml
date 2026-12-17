@@ -42,3 +42,7 @@ snail:
       # 发件人地址(SMTP 连接参数住 spring.mail.*,由 Boot 自动配置消费);
       # 缺省由 SmtpMailClient 兜底占位发件人;显式 noreply 别名用 SNAIL_MAIL_FROM 覆盖
       from: ${SNAIL_MAIL_FROM:${spring.mail.username:snail-platform@noreply.local}}
+    payment:
+      # 支付渠道出站调用超时(支付宝 HTTP 与微信 SDK 共用);默认 3s/10s
+      connect-timeout-ms: ${SNAIL_EXTERNAL_PAYMENT_CONNECT_TIMEOUT_MS:3000}
+      request-timeout-ms: ${SNAIL_EXTERNAL_PAYMENT_REQUEST_TIMEOUT_MS:10000}

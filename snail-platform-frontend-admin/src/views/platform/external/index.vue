@@ -59,6 +59,9 @@ const VENDOR_OPTIONS = [
   { value: 'feishu', label: '飞书登录' },
   { value: 'wecom', label: '企业微信登录' },
   { value: 'mock-sso', label: 'SSO(mock)' },
+  { value: 'alipay', label: '支付宝支付' },
+  { value: 'wechatpay', label: '微信支付' },
+  { value: 'wx-miniapp', label: '微信小程序登录' },
 ];
 
 /** 调用方下拉选项:自报标识配中文语义,allow-create 兜底后续新调用方。 */
@@ -66,6 +69,7 @@ const CALLER_OPTIONS = [
   { value: 'notify', label: '消息通知' },
   { value: 'auth', label: '认证登录' },
   { value: 'system', label: '系统任务' },
+  { value: 'payment', label: '支付模块' },
 ];
 
 /** 调用方语义映射:落库的是自报英文标识,列表翻译成人话,未登记的标识原样回显。 */
@@ -73,6 +77,7 @@ const CALLER_LABELS: Record<string, string> = {
   notify: '消息通知',
   auth: '认证登录',
   system: '系统任务',
+  payment: '支付模块',
   unknown: '未标识',
 };
 
@@ -87,6 +92,11 @@ const ACTION_LABELS: Record<string, string> = {
   'geo-ip': 'IP 定位',
   'oauth-token': '换取访问令牌',
   'oauth-userinfo': '拉取用户信息',
+  'create-payment': '渠道下单',
+  'query-payment': '渠道查单',
+  'close-payment': '渠道关单',
+  'parse-notification': '回调验签解析',
+  'jscode2session': '小程序换取 openid',
 };
 
 function actionLabel(action: string): string {

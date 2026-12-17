@@ -18,7 +18,12 @@ public final class SensitiveDataMasker {
     private static final List<String> SENSITIVE_KEYS = List.of(
             "password", "newPassword", "oldPassword", "rawPassword", "adminPassword",
             "phone", "mobile", "contactPhone", "idCard", "idNumber", "bankCard",
-            "captchaCode");
+            "captchaCode",
+            // 支付渠道凭据与密文列:渠道配置保存/日志/流水任何入参出参都不得出现明文
+            "merchantPrivateKey", "alipayPublicKey", "wechatPublicKey", "platformPublicKey",
+            "apiV3Key", "miniappAppSecret", "appSecret",
+            "merchantPrivateKeyCiphertext", "platformPublicKeyCiphertext",
+            "apiV3KeyCiphertext", "miniappAppSecretCiphertext");
 
     /**
      * 键名是否命中敏感名单:供 OperLogAspect 判裸形参(方法参数名叫 password 的 String 实参)。

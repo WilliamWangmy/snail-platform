@@ -120,7 +120,7 @@ interface GridItem {
   icon: string;
   cls: string;
   color: string;
-  action: 'messages' | 'profile' | 'soon';
+  action: 'messages' | 'profile' | 'payment' | 'soon';
   badge?: boolean;
 }
 
@@ -133,6 +133,7 @@ const gridItems: GridItem[] = [
   { name: '数据字典', icon: 'books', cls: 'c5', color: '#e24b4a', action: 'soon' },
   { name: '操作日志', icon: 'history', cls: 'c7', color: '#5a6b80', action: 'soon' },
   { name: '个人中心', icon: 'user-avatar', cls: 'c8', color: '#3fae55', action: 'profile' },
+  { name: '支付中心', icon: 'wallet', cls: 'c1', color: '#1D9E75', action: 'payment' },
 ];
 
 const greeting = computed(() => {
@@ -167,7 +168,7 @@ onShow(() => {
 /** 在线数拉取失败(权限/网络)时降级为占位符,不阻塞页面。 */
 async function loadOnline(): Promise<void> {
   try {
-    onlineTotal.value = (await pageOnline({ page: 1, pageSize: 1 })).total;
+    onlineTotal.value = (await pageOnline({ pageNum: 1, pageSize: 1 })).total;
   } catch {
     onlineTotal.value = null;
   }
@@ -175,7 +176,7 @@ async function loadOnline(): Promise<void> {
 
 async function loadAnnouncement(): Promise<void> {
   try {
-    announcement.value = (await pageAnnouncements({ page: 1, pageSize: 1 })).list[0] ?? null;
+    announcement.value = (await pageAnnouncements({ pageNum: 1, pageSize: 1 })).rows[0] ?? null;
   } catch {
     announcement.value = null;
   }
@@ -188,6 +189,10 @@ function onGrid(item: GridItem): void {
   }
   if (item.action === 'profile') {
     uni.switchTab({ url: '/pages/profile/profile' });
+    return;
+  }
+  if (item.action === 'payment') {
+    uni.navigateTo({ url: '/pages/payment/index' });
     return;
   }
   soon(item.name);

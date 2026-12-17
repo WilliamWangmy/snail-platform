@@ -148,6 +148,9 @@ function bizMetaOf(row: NotifyInboxItem): BizMeta {
   if (t.includes('alert') || t.includes('warn') || t.includes('告警')) {
     return { icon: 'alert', tone: 'danger', label: '告警' };
   }
+  if (t.includes('payment')) {
+    return { icon: 'dollar', tone: 'accent', label: '支付' };
+  }
   if (t.includes('task') || t.includes('flow') || t.includes('workflow') || t.includes('审批')) {
     return { icon: 'flow', tone: 'info', label: '流程' };
   }

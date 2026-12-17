@@ -1,0 +1,32 @@
+# 支付域配置(对应模块:snail-function-payment,消费方 SnailPaymentProperties)。
+# 与环境无关的结构与默认值住本文件;主密钥/回调基址/H5 回跳地址在 application-{profile}.yml 按环境注入,
+# 生产必填且无默认,缺失或非 32 字节 Base64 启动即失败。
+snail:
+  payment:
+    # 主密钥(Base64 32 字节),仅环境变量注入;dev 占位住 application-dev.yml,prod 拒绝 dev 占位
+    secret-key: ${SNAIL_PAYMENT_SECRET_KEY:}
+    # 渠道回调公网基址,拼 /api/system/payment/callback/{channel};prod 必填 HTTPS 且不以 / 结尾
+    callback-base-url: ${SNAIL_PAYMENT_CALLBACK_BASE_URL:}
+    # H5 支付结果/回跳页面基址,服务端按路由形态追加 ?payNo=(普通路由拼在 ? 后,hash 路由拼在 #/ 路由查询串);
+    # 生产 SNAIL_PAYMENT_H5_RETURN_URL 必须配置为实际 H5 结果页地址(如 https://m.example.com/#/pages/payment/result)
+    h5-return-url: ${SNAIL_PAYMENT_H5_RETURN_URL:}
+    order-timeout-minutes: ${SNAIL_PAYMENT_ORDER_TIMEOUT_MINUTES:30}
+    timeout-scan-delay-ms: ${SNAIL_PAYMENT_TIMEOUT_SCAN_DELAY_MS:60000}
+    timeout-scan-batch: ${SNAIL_PAYMENT_TIMEOUT_SCAN_BATCH:100}
+    active-query-delay-ms: ${SNAIL_PAYMENT_ACTIVE_QUERY_DELAY_MS:120000}
+    active-query-min-age-minutes: ${SNAIL_PAYMENT_ACTIVE_QUERY_MIN_AGE_MINUTES:5}
+    active-query-interval-minutes: ${SNAIL_PAYMENT_ACTIVE_QUERY_INTERVAL_MINUTES:5}
+    active-query-batch: ${SNAIL_PAYMENT_ACTIVE_QUERY_BATCH:100}
+    notify-retry-delay-ms: ${SNAIL_PAYMENT_NOTIFY_RETRY_DELAY_MS:60000}
+    notify-retry-batch: ${SNAIL_PAYMENT_NOTIFY_RETRY_BATCH:100}
+    callback:
+      # 回调请求体/表单参数总大小上限(字节),超限直接按渠道失败格式应答
+      max-body-bytes: ${SNAIL_PAYMENT_CALLBACK_MAX_BODY_BYTES:65536}
+      # 回调业务有界线程池等待上限(毫秒),超时/队列满按渠道失败格式应答
+      timeout-ms: ${SNAIL_PAYMENT_CALLBACK_TIMEOUT_MS:4500}
+      worker-threads: ${SNAIL_PAYMENT_CALLBACK_WORKER_THREADS:8}
+      queue-capacity: ${SNAIL_PAYMENT_CALLBACK_QUEUE_CAPACITY:200}
+      # 微信回调时间戳新鲜度窗口(秒),防重放
+      timestamp-skew-seconds: ${SNAIL_PAYMENT_CALLBACK_TIMESTAMP_SKEW_SECONDS:300}
+      # 应用层按渠道每秒限流阈值(Redis 固定窗口)
+      rate-limit-per-second: ${SNAIL_PAYMENT_CALLBACK_RATE_LIMIT_PER_SECOND:50}

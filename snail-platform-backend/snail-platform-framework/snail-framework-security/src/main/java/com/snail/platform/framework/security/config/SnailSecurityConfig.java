@@ -67,7 +67,10 @@ public class SnailSecurityConfig {
             // Prometheus 抓取端点:服务端定时拉取不带 JWT,不进白名单则恒 401(方案_Prometheus监控接入.md §2.3)。
             // 白名单只解决"JWT 链不管它",真正的暴露面由 MetricsScrapeFilter 收:来源网段 + Basic 凭证缺一即 401(B10-01)。
             // 独立 management.server.port + 内网安全组仍建议叠加,但那属部署侧,代码不能假设它已配好。
-            "/actuator/prometheus"
+            "/actuator/prometheus",
+            // 支付渠道异步回调:微信/支付宝服务端无 JWT,精确前缀放行;入口强制验签解密 +
+            // PaymentCallbackGuardFilter(Content-Type/64KB/限流/4.5s 超时),其余支付接口仍需认证
+            "/system/payment/callback/**"
     };
 
     /** 接口文档白名单:仅在 springdoc 实际启用时拼入,生产忘关文档端点也不会裸奔 */

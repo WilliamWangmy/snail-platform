@@ -78,6 +78,11 @@
             <view class="m"><text class="a">消息通知</text><text class="b">前往消息中心查看</text></view>
             <wd-icon name="arrow-right" size="15px" color="#b4b2a9" />
           </view>
+          <view class="cell" @click="goPaymentRecords">
+            <view class="ico i1"><wd-icon name="wallet" size="17px" color="#1D9E75" /></view>
+            <view class="m"><text class="a">我的支付记录</text><text class="b">查看本人全部支付订单</text></view>
+            <wd-icon name="arrow-right" size="15px" color="#b4b2a9" />
+          </view>
         </view>
 
         <view class="card">
@@ -215,6 +220,10 @@ function goChangePassword(): void {
 
 function goMessages(): void {
   uni.switchTab({ url: '/pages/messages/messages' });
+}
+
+function goPaymentRecords(): void {
+  uni.navigateTo({ url: '/pages/payment/records' });
 }
 
 function soon(name: string): void {

@@ -131,6 +131,22 @@ public class NotifyService implements NotifyApi {
                 targets.stream().map(UserBrief::userId).toList(), null, null));
     }
 
+    /**
+     * 当前租户下是否已存在指定业务标签与业务 ID 的通知。
+     * 口径:按当前租户上下文查询消息主体;调用方(支付通知补偿)须在目标租户窗口内调用。
+     */
+    /** 当前租户下按业务标签+业务 ID 判断通知是否已存在 */
+    @Override
+    public boolean existsByBiz(String bizType, Long bizId) {
+        if (bizType == null || bizType.isBlank() || bizId == null) {
+            return false;
+        }
+        Long count = messageMapper.selectCount(Wrappers.<SysNotifyMessage>lambdaQuery()
+                .eq(SysNotifyMessage::getBizType, bizType)
+                .eq(SysNotifyMessage::getBizId, bizId));
+        return count != null && count > 0;
+    }
+
     /** 收件箱分页:私人数据,谓词恒带本人;bizType 在消息主体上,先解析消息 ID 再过滤收件行 */
     public PageResult<NotifyInboxItemVO> inbox(NotifyInboxQuery query) {
         Long userId = requireLoginUser();

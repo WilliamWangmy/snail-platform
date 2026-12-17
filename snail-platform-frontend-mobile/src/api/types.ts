@@ -8,15 +8,15 @@ export interface Envelope<T> {
   data: T;
 }
 
-/** 分页请求参数(对齐 snail-framework-core 的 PageParams)。 */
+/** 分页请求参数(对齐后端 PageQuery:pageNum/pageSize)。 */
 export interface PageParams {
-  page?: number;
+  pageNum?: number;
   pageSize?: number;
 }
 
-/** 分页信封(对齐 snail-framework-core 的 PageResult)。 */
+/** 分页信封(对齐后端 PageResult:rows/total)。 */
 export interface PageResult<T> {
-  list: T[];
+  rows: T[];
   total: number;
 }
 

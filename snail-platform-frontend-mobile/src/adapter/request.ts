@@ -1,4 +1,5 @@
 import { clearToken, getToken } from '@/utils/token';
+import { currentRoute, isInternalRoute, save } from '@/utils/authRedirect';
 
 /**
  * 全平台唯一 uni.request 出口:业务代码不得自建请求。
@@ -70,8 +71,12 @@ function handle401(): void {
   if (redirecting || onLoginPage()) return;
   redirecting = true;
   uni.showToast({ title: '登录已过期，请重新登录', icon: 'none' });
+  // 保存当前页面路由,登录成功后回跳原入口与参数;登录页本身不保存
+  const route = currentRoute();
+  if (isInternalRoute(route)) save(route);
+  const redirect = isInternalRoute(route) ? `?redirect=${encodeURIComponent(route)}` : '';
   setTimeout(() => {
-    uni.reLaunch({ url: '/pages/login/login', complete: () => (redirecting = false) });
+    uni.reLaunch({ url: `/pages/login/login${redirect}`, complete: () => (redirecting = false) });
   }, 600);
 }
 

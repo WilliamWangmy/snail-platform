@@ -24,6 +24,12 @@ snail:
     jwt:
       # 生产签名密钥必填(共享配置无默认值),缺失启动即失败;短于 32 字符拒绝启动
       secret: ${SNAIL_JWT_SECRET}
+  payment:
+    # 生产主密钥/回调基址/H5 回跳地址全必填,缺失启动即失败;密钥 Base64 32 字节且拒绝 dev 占位
+    secret-key: ${SNAIL_PAYMENT_SECRET_KEY}
+    callback-base-url: ${SNAIL_PAYMENT_CALLBACK_BASE_URL}
+    # 生产必须为实际 H5 结果页完整地址(普通路由或 hash 路由如 https://m.example.com/#/pages/payment/result)
+    h5-return-url: ${SNAIL_PAYMENT_H5_RETURN_URL}
   auth:
     oauth:
       sources:
@@ -58,5 +64,10 @@ snail:
         - sys_monitor_alert_rule
         - sys_monitor_alert
         - sys_monitor_diag_report
+        # 支付平台/流水表:渠道配置、渠道记录、幂等映射、小程序 openid 绑定均为平台级/显式租户列
+        - pay_channel_config
+        - pay_channel_record
+        - pay_order_idem
+        - pay_wechat_miniapp_openid
   pagination:
     max-limit: 500

@@ -1,7 +1,8 @@
 # snail-function-external
 
 第三方接口网关：平台**所有**第三方调用的唯一出口——厂商适配、密钥配置、调用留痕一处管完。
-已落地：邮件（SMTP）、短信（阿里云号码认证服务）、第三方扫码登录（钉钉/飞书/企业微信）及开发态 mock 通道；
+已落地：邮件（SMTP）、短信（阿里云号码认证服务）、第三方扫码登录（钉钉/飞书/企业微信）、
+支付渠道（支付宝自建 RSA2 协议、微信支付 APIv3 官方 SDK 公钥模式、微信小程序 code2session）及开发态 mock 通道；
 端口已备、实现未落：IP 归属地（高德，M3）。业务模块只面对厂商无关的端口。
 
 它只负责“把一次第三方调用做完并记下一行流水”；调不调、什么时候调、失败了业务怎么办，归调用方。
@@ -34,8 +35,9 @@
 
 **负责**：
 
-- 四个厂商无关端口：`MailPort`（发邮件）、`SmsPort`（发模板短信）、`SocialAuthPort`（扫码换平台身份）、
-  `IpGeoPort`（IP 归属地），外加统计只读端口 `ExternalCallStatPort`（供 monitor 诊断），
+- 六个厂商无关端口：`MailPort`（发邮件）、`SmsPort`（发模板短信）、`SocialAuthPort`（扫码换平台身份）、
+  `IpGeoPort`（IP 归属地）、`PaymentChannelPort`（支付宝/微信下单、查单、关单、回调验签解密）、
+  `WechatMiniappPort`（小程序 code2session 换 openid），外加统计只读端口 `ExternalCallStatPort`（供 monitor 诊断），
   全部住在 `api` 包，是消费方唯一准 import 的地方；
 - 厂商适配器：`SmtpMailClient`（单封 MimeMessage + 全 BCC + 地址过滤）、`AliyunSmsClient`
   （号码认证服务 SendSmsVerifyCode，装配与凭证双模式见 `AliyunSmsClientConfig`）、

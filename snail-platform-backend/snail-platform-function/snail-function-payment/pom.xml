@@ -1,0 +1,64 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+  snail-function-payment:支付业务模块——平台统一商户支付单/渠道配置/状态机/回调/通知/调度。
+  跨模块只经 system/notify/external 的 api 包;渠道协议与 SDK 全在 snail-function-external。
+  支付单与渠道尝试租户托管,平台/流水表在 start 侧 ignore-tables 登记。
+-->
+<project xmlns="http://maven.apache.org/POM/4.0.0"
+         xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+         xsi:schemaLocation="http://maven.apache.org/POM/4.0.0 https://maven.apache.org/xsd/maven-4.0.0.xsd">
+    <modelVersion>4.0.0</modelVersion>
+
+    <parent>
+        <groupId>com.snail.platform</groupId>
+        <artifactId>snail-platform-function</artifactId>
+        <version>0.0.1</version>
+    </parent>
+
+    <artifactId>snail-function-payment</artifactId>
+    <name>snail-function-payment</name>
+
+    <dependencies>
+        <dependency>
+            <groupId>com.snail.platform</groupId>
+            <artifactId>snail-framework-core</artifactId>
+        </dependency>
+        <dependency>
+            <groupId>com.snail.platform</groupId>
+            <artifactId>snail-framework-db</artifactId>
+        </dependency>
+        <dependency>
+            <groupId>com.snail.platform</groupId>
+            <artifactId>snail-framework-redis</artifactId>
+        </dependency>
+        <dependency>
+            <groupId>com.snail.platform</groupId>
+            <artifactId>snail-framework-security</artifactId>
+        </dependency>
+        <dependency>
+            <groupId>com.snail.platform</groupId>
+            <artifactId>snail-framework-log</artifactId>
+        </dependency>
+        <!-- 渠道协议与调用留痕统一经 external.api 端口 -->
+        <dependency>
+            <groupId>com.snail.platform</groupId>
+            <artifactId>snail-function-external</artifactId>
+        </dependency>
+        <!-- 支付成功站内通知复用 NotifyApi.send / existsByBiz -->
+        <dependency>
+            <groupId>com.snail.platform</groupId>
+            <artifactId>snail-function-notify</artifactId>
+        </dependency>
+        <!-- 付款人校验/关键字检索与租户摘要经 system.api 端口 -->
+        <dependency>
+            <groupId>com.snail.platform</groupId>
+            <artifactId>snail-function-system</artifactId>
+        </dependency>
+        <!-- 单测:密钥加解密、金额转换、幂等状态等纯逻辑用例 -->
+        <dependency>
+            <groupId>org.springframework.boot</groupId>
+            <artifactId>spring-boot-starter-test</artifactId>
+            <scope>test</scope>
+        </dependency>
+    </dependencies>
+</project>

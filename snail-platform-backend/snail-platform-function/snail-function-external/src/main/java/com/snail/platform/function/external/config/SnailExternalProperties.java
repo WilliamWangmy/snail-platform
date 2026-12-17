@@ -28,6 +28,9 @@ public class SnailExternalProperties {
     /** 邮件通道:发件人地址(SMTP 连接参数仍走 spring.mail.*,由 Boot 自动配置消费) */
     private final Mail mail = new Mail();
 
+    /** 支付渠道网关超时配置:支付宝 HTTP 与微信 SDK 共用受控超时 */
+    private final Payment payment = new Payment();
+
     /** OAuth 扫码登录配置 */
     @Getter
     @Setter
@@ -138,5 +141,17 @@ public class SnailExternalProperties {
 
         /** 发件人地址,缺省回退 SMTP 账号自身(spring.mail.username) */
         private String from;
+    }
+
+    /** 支付渠道网关配置:渠道出站调用超时(毫秒),回调 5 秒内应答约束下保持受控 */
+    @Getter
+    @Setter
+    public static class Payment {
+
+        /** 连接超时毫秒,默认 3000 */
+        private int connectTimeoutMs = 3000;
+
+        /** 请求超时毫秒,默认 10000 */
+        private int requestTimeoutMs = 10000;
     }
 }

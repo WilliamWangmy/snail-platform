@@ -28,6 +28,7 @@
         <module>snail-function-storage</module>
         <module>snail-function-workflow</module>
         <module>snail-function-monitor</module>
+        <module>snail-function-payment</module>
     </modules>
 
     <dependencies>

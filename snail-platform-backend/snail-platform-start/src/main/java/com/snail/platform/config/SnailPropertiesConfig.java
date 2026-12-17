@@ -3,6 +3,7 @@ package com.snail.platform.config;
 import com.snail.platform.function.auth.SnailAuthProperties;
 import com.snail.platform.function.external.config.SnailExternalProperties;
 import com.snail.platform.function.notify.SnailNotifyProperties;
+import com.snail.platform.function.payment.config.SnailPaymentProperties;
 import org.springframework.boot.context.properties.EnableConfigurationProperties;
 import org.springframework.context.annotation.Configuration;
 
@@ -14,6 +15,6 @@ import org.springframework.context.annotation.Configuration;
  */
 @Configuration(proxyBeanMethods = false)
 @EnableConfigurationProperties({SnailExternalProperties.class, SnailAuthProperties.class,
-        SnailNotifyProperties.class})
+        SnailNotifyProperties.class, SnailPaymentProperties.class})
 public class SnailPropertiesConfig {
 }

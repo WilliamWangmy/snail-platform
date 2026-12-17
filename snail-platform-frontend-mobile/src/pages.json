@@ -38,6 +38,37 @@
       "style": {
         "navigationBarTitleText": "修改密码"
       }
+    },
+    {
+      "path": "pages/payment/index",
+      "style": {
+        "navigationBarTitleText": "支付中心"
+      }
+    },
+    {
+      "path": "pages/payment/cashier",
+      "style": {
+        "navigationBarTitleText": "收银台"
+      }
+    },
+    {
+      "path": "pages/payment/result",
+      "style": {
+        "navigationBarTitleText": "支付结果"
+      }
+    },
+    {
+      "path": "pages/payment/records",
+      "style": {
+        "navigationBarTitleText": "我的支付记录",
+        "enablePullDownRefresh": true
+      }
+    },
+    {
+      "path": "pages/payment/detail",
+      "style": {
+        "navigationBarTitleText": "支付详情"
+      }
     }
   ],
   "tabBar": {

@@ -30,6 +30,13 @@ snail:
       # 开发占位密钥只住 dev profile;生产密钥必须由 SNAIL_JWT_SECRET 提供,共享配置无默认可漏。
       # 这串字面量在 JwtTokenService 的公开占位黑名单里:同值出现在 prod 一律拒绝启动,在 dev 只 warn(B1-01)
       secret: ${SNAIL_JWT_SECRET:snail-platform-dev-jwt-secret-change-me-0123456789}
+  payment:
+    # 开发占位主密钥:Base64 解码为 32 字节非生产密钥;生产 profile 无默认且拒绝此占位值
+    secret-key: ${SNAIL_PAYMENT_SECRET_KEY:c25haWwtcGF5bWVudC1kZXYtc2VjcmV0LWtleS0wMDE=}
+    # 开发默认回调基址与 H5 回跳地址;生产 profile 由环境变量强制注入
+    callback-base-url: ${SNAIL_PAYMENT_CALLBACK_BASE_URL:http://localhost:8080}
+    # 移动端 H5 开发服务器固定 8003 端口,uni-app H5 默认 hash 路由,结果页地址形如 /#/pages/payment/result
+    h5-return-url: ${SNAIL_PAYMENT_H5_RETURN_URL:http://localhost:8003/#/pages/payment/result}
   external:
     sms:
       # 开发态短信走 mock 通道:发送动作同走网关留痕(sys_external_call_log),手机号打码;
@@ -92,5 +99,10 @@ snail:
         - sys_monitor_alert_rule
         - sys_monitor_alert
         - sys_monitor_diag_report
+        # 支付平台/流水表:渠道配置、渠道记录、幂等映射、小程序 openid 绑定均为平台级/显式租户列
+        - pay_channel_config
+        - pay_channel_record
+        - pay_order_idem
+        - pay_wechat_miniapp_openid
   pagination:
     max-limit: 500

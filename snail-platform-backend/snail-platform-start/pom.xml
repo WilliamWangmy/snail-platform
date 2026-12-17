@@ -64,6 +64,11 @@
             <groupId>com.snail.platform</groupId>
             <artifactId>snail-function-monitor</artifactId>
         </dependency>
+        <!-- 支付业务模块:统一商户支付单/渠道配置/回调/调度 (REQ-20261215-01) -->
+        <dependency>
+            <groupId>com.snail.platform</groupId>
+            <artifactId>snail-function-payment</artifactId>
+        </dependency>
         <!-- 存储端口层的内嵌 SFTP 测试夹具:仅测试期使用,不进入运行时依赖树 -->
         <dependency>
             <groupId>com.snail.platform</groupId>

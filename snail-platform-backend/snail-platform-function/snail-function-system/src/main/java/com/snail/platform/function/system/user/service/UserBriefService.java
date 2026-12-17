@@ -13,6 +13,7 @@ import com.snail.platform.function.system.user.mapper.SysUserMapper;
 import java.util.Collection;
 import java.util.List;
 import java.util.Objects;
+import java.util.Optional;
 import org.springframework.stereotype.Service;
 
 /**
@@ -26,6 +27,9 @@ public class UserBriefService implements UserBriefPort {
 
     /** 用户启用状态:0 正常 */
     private static final int STATUS_ACTIVE = 0;
+
+    /** 关键字检索返回上限:超过即提示缩小关键字,防一次拉全量 */
+    private static final int KEYWORD_SEARCH_LIMIT = 500;
 
     /** 用户表读,简要信息事实源 */
     private final SysUserMapper userMapper;
@@ -67,6 +71,44 @@ public class UserBriefService implements UserBriefPort {
         return TenantContextHolder.asTenant(tenantId, () -> userMapper.selectList(
                         Wrappers.<SysUser>lambdaQuery().eq(SysUser::getStatus, STATUS_ACTIVE)))
                 .stream().map(UserBriefService::toBrief).toList();
+    }
+
+    /** 目标租户内按用户 ID 取启用用户,不存在/停用/跨租户返回 empty */
+    @Override
+    public Optional<UserBrief> briefInTenant(Long tenantId, Long userId) {
+        if (tenantId == null || userId == null) {
+            return Optional.empty();
+        }
+        SysUser user = TenantContextHolder.asTenant(tenantId, () -> userMapper.selectById(userId));
+        if (user == null || !Objects.equals(user.getStatus(), STATUS_ACTIVE)
+                || !Objects.equals(user.getTenantId(), tenantId)) {
+            return Optional.empty();
+        }
+        return Optional.of(toBrief(user));
+    }
+
+    /** 按用户名/昵称/手机号模糊匹配用户 ID,单租户或跨租户窗口执行,超过上限拒绝 */
+    @Override
+    public List<Long> searchUserIdsByKeyword(String keyword, Long tenantId) {
+        if (keyword == null || keyword.isBlank()) {
+            return List.of();
+        }
+        String trimmed = keyword.trim();
+        java.util.function.Supplier<List<Long>> query = () -> userMapper.selectList(
+                        Wrappers.<SysUser>lambdaQuery()
+                                .select(SysUser::getUserId)
+                                .and(w -> w.like(SysUser::getUsername, trimmed)
+                                        .or().like(SysUser::getNickname, trimmed)
+                                        .or().like(SysUser::getPhone, trimmed))
+                                .last("LIMIT " + (KEYWORD_SEARCH_LIMIT + 1)))
+                .stream().map(SysUser::getUserId).toList();
+        List<Long> result = tenantId != null
+                ? TenantContextHolder.asTenant(tenantId, query)
+                : TenantContextHolder.withoutTenant(query);
+        if (result.size() > KEYWORD_SEARCH_LIMIT) {
+            throw BizException.badRequest("匹配用户过多，请缩小关键字范围");
+        }
+        return result;
     }
 
     @Override

@@ -48,5 +48,16 @@
             <groupId>com.aliyun</groupId>
             <artifactId>alibabacloud-dypnsapi20170525</artifactId>
         </dependency>
+        <!-- 微信支付 APIv3 官方 SDK:公钥模式签名/验签/回调解密;第三方 SDK 只准住本模块 -->
+        <dependency>
+            <groupId>com.github.wechatpay-apiv3</groupId>
+            <artifactId>wechatpay-java</artifactId>
+        </dependency>
+        <!-- 单测:支付宝 RSA2 签名/验签与回调解析、微信外层 id 解析等纯逻辑用例 -->
+        <dependency>
+            <groupId>org.springframework.boot</groupId>
+            <artifactId>spring-boot-starter-test</artifactId>
+            <scope>test</scope>
+        </dependency>
     </dependencies>
 </project>

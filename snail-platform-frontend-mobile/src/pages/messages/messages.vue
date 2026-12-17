@@ -122,6 +122,7 @@ const TYPE_MAP: Record<string, { label: string; icon: string; color: string; cls
   FLOW: { label: '审批', icon: 'edit', color: '#378ADD', cls: 't-flow' },
   SYSTEM: { label: '系统', icon: 'file', color: '#5a6b80', cls: 't-sys' },
   ALARM: { label: '告警', icon: 'warning', color: '#e24b4a', cls: 't-alarm' },
+  payment_success: { label: '支付', icon: 'wallet', color: '#1D9E75', cls: 't-notice' },
 };
 
 function typeOf(bizType: string | null | undefined) {
@@ -180,8 +181,8 @@ function readStatusParam(): number | null {
 async function reload(): Promise<void> {
   loading.value = true;
   try {
-    const result = await pageInbox({ page: 1, pageSize: PAGE_SIZE, readStatus: readStatusParam() });
-    items.value = result.list;
+    const result = await pageInbox({ pageNum: 1, pageSize: PAGE_SIZE, readStatus: readStatusParam() });
+    items.value = result.rows;
     total.value = result.total;
     page.value = 1;
   } catch (error) {
@@ -196,8 +197,8 @@ async function loadMore(): Promise<void> {
   loading.value = true;
   try {
     const next = page.value + 1;
-    const result = await pageInbox({ page: next, pageSize: PAGE_SIZE, readStatus: readStatusParam() });
-    items.value = items.value.concat(result.list);
+    const result = await pageInbox({ pageNum: next, pageSize: PAGE_SIZE, readStatus: readStatusParam() });
+    items.value = items.value.concat(result.rows);
     total.value = result.total;
     page.value = next;
   } catch (error) {

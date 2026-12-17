@@ -168,11 +168,12 @@
 
 <script setup lang="ts">
 import { onMounted } from 'vue';
-import { onUnload } from '@dcloudio/uni-app';
+import { onLoad, onUnload } from '@dcloudio/uni-app';
 import { reactive, ref } from 'vue';
 import { useToast } from 'wot-design-uni';
 import { fetchLoginOptions, isSmsAccountsResult, type SmsAccountOption } from '@/api/auth';
 import { useAuthStore } from '@/stores/auth';
+import { consume, isInternalRoute, save } from '@/utils/authRedirect';
 
 /** 记住的是账号名而非登录态(与 admin 同口径)。 */
 const REMEMBER_KEY = 'snail_mobile_login_account_v1';
@@ -198,6 +199,18 @@ const placeholderStyle = 'color: #b4b2a9';
  *  忘记密码后端默认关闭,降级初值同为关闭;短信登录默认开启,降级初值保持开启。 */
 const forgotEnabled = ref(false);
 const smsEnabled = ref(true);
+
+onLoad((options) => {
+  // 登录页接收 redirect 参数并校验为内部页面路径后保存,登录成功统一消费回跳
+  const raw = options?.redirect ?? '';
+  let redirect: string;
+  try {
+    redirect = raw ? decodeURIComponent(raw) : '';
+  } catch {
+    redirect = '';
+  }
+  if (isInternalRoute(redirect)) save(redirect);
+});
 
 onMounted(() => {
   const remembered = uni.getStorageSync(REMEMBER_KEY) as string;
@@ -338,11 +351,12 @@ async function pickAccount(pickKey: string, accounts: SmsAccountOption[]): Promi
 
 function afterLogin(passwordChangeRequired: boolean): void {
   if (passwordChangeRequired) {
-    // 强制改密:只录新密码,成功后引导重登(对齐 admin ForceChangePasswordDialog 语义)
+    // 强制改密优先于回跳:改密完成后重新登录,已保存的 redirect 在下次登录成功时消费
     uni.reLaunch({ url: '/pages/profile/change-password?mode=force' });
     return;
   }
-  uni.reLaunch({ url: '/pages/index/index' });
+  const target = consume();
+  uni.reLaunch({ url: target ?? '/pages/index/index' });
 }
 
 /* ------------------------- 公共 ------------------------- */
